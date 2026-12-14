@@ -1,0 +1,489 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, "..");
+
+function createFakeDom() {
+  const listeners = new Map();
+
+  function makeStyle(initial = {}) {
+    const map = new Map(Object.entries(initial));
+    return new Proxy(
+      {
+        cssText: "",
+        get length() {
+          return map.size;
+        },
+        getPropertyValue(k) {
+          return map.get(k) || "";
+        },
+        getPropertyPriority() {
+          return "";
+        },
+        setProperty(k, v) {
+          map.set(k, String(v));
+        },
+        removeProperty(k) {
+          map.delete(k);
+        }
+      },
+      {
+        get(target, prop) {
+          if (prop in target) return target[prop];
+          if (typeof prop === "string" && /^\d+$/.test(prop)) {
+            return Array.from(map.keys())[Number(prop)];
+          }
+          return map.get(prop) || "";
+        },
+        set(target, prop, val) {
+          if (prop === "cssText") {
+            target.cssText = val;
+            return true;
+          }
+          map.set(prop, String(val));
+          return true;
+        }
+      }
+    );
+  }
+
+  class FakeClassList {
+    constructor(el) {
+      this.el = el;
+      this.set = new Set();
+    }
+    get length() {
+      return this.set.size;
+    }
+    add(...cls) {
+      cls.forEach((c) => c && this.set.add(c));
+      this._sync();
+    }
+    remove(...cls) {
+      cls.forEach((c) => this.set.delete(c));
+      this._sync();
+    }
+    toggle(c, force) {
+      const has = this.set.has(c);
+      const next = force === undefined ? !has : !!force;
+      if (next) this.set.add(c);
+      else this.set.delete(c);
+      this._sync();
+      return next;
+    }
+    contains(c) {
+      return this.set.has(c);
+    }
+    _sync() {
+      const arr = Array.from(this.set);
+      arr.forEach((v, i) => {
+        this[i] = v;
+      });
+    }
+  }
+
+  function parseTinyHtml(html, target) {
+    target.children = [];
+    const stack = [target];
+    const tokenRe = /<\/([a-zA-Z0-9-]+)>|<([a-zA-Z0-9-]+)([^>]*)>|([^<]+)/g;
+    const voidTags = new Set(["input", "br", "hr", "img", "meta", "link"]);
+    let m;
+    while ((m = tokenRe.exec(html))) {
+      if (m[1]) {
+        if (stack.length > 1) stack.pop();
+      } else if (m[2]) {
+        const tag = m[2].toLowerCase();
+        const attrStr = m[3] || "";
+        const attrs = {};
+        let id = "";
+        let classes = [];
+        let value = "";
+        const attrRe = /([a-zA-Z0-9_:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
+        let am;
+        while ((am = attrRe.exec(attrStr))) {
+          const k = am[1];
+          const v = am[2] ?? am[3] ?? am[4] ?? "";
+          if (k === "id") id = v;
+          else if (k === "class") classes = v.split(/\s+/).filter(Boolean);
+          else if (k === "value") value = v;
+          else attrs[k] = v;
+        }
+        const el = new FakeElement(tag, { id, classes, attrs, value });
+        stack[stack.length - 1].appendChild(el);
+        if (!voidTags.has(tag) && !attrStr.trim().endsWith("/")) {
+          stack.push(el);
+        }
+      } else if (m[4]) {
+        const parent = stack[stack.length - 1];
+        if (parent) parent._textContent += m[4];
+      }
+    }
+  }
+
+  class FakeElement {
+    constructor(tagName, opts = {}) {
+      this.nodeType = 1;
+      this.tagName = tagName.toUpperCase();
+      this.id = opts.id || "";
+      this.dataset = opts.dataset || {};
+      this.attrs = new Map(Object.entries(opts.attrs || {}));
+      this.style = makeStyle(opts.style || {});
+      this.classList = new FakeClassList(this);
+      if (opts.classes) this.classList.add(...opts.classes);
+      this.children = [];
+      this.parentNode = null;
+      this.parentElement = null;
+      this._textContent = opts.textContent || "";
+      this._innerHTML = "";
+      this.value = opts.value || "";
+      this.shadowRoot = null;
+    }
+    get textContent() {
+      return this._textContent;
+    }
+    set textContent(v) {
+      this._textContent = String(v);
+    }
+    get innerHTML() {
+      return this._innerHTML;
+    }
+    set innerHTML(v) {
+      this._innerHTML = String(v);
+      parseTinyHtml(this._innerHTML, this);
+    }
+    get firstElementChild() {
+      return this.children[0] || null;
+    }
+    get previousElementSibling() {
+      if (!this.parentElement) return null;
+      const idx = this.parentElement.children.indexOf(this);
+      return idx > 0 ? this.parentElement.children[idx - 1] : null;
+    }
+    get nextElementSibling() {
+      if (!this.parentElement) return null;
+      const idx = this.parentElement.children.indexOf(this);
+      return idx >= 0 && idx < this.parentElement.children.length - 1 ? this.parentElement.children[idx + 1] : null;
+    }
+    appendChild(child) {
+      if (child.parentNode && child.parentNode.children) {
+        const i = child.parentNode.children.indexOf(child);
+        if (i >= 0) child.parentNode.children.splice(i, 1);
+      }
+      child.parentNode = this;
+      child.parentElement = this;
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child) {
+      const i = this.children.indexOf(child);
+      if (i >= 0) this.children.splice(i, 1);
+      child.parentNode = null;
+      child.parentElement = null;
+      return child;
+    }
+    insertBefore(newNode, refNode) {
+      if (newNode.parentElement) {
+        const oldIdx = newNode.parentElement.children.indexOf(newNode);
+        if (oldIdx >= 0) newNode.parentElement.children.splice(oldIdx, 1);
+      }
+      newNode.parentNode = this;
+      newNode.parentElement = this;
+      const idx = refNode ? this.children.indexOf(refNode) : -1;
+      if (idx >= 0) this.children.splice(idx, 0, newNode);
+      else this.children.push(newNode);
+      return newNode;
+    }
+    attachShadow() {
+      const rootEl = new FakeElement("shadow-root");
+      rootEl.querySelector = (sel) => fakeQuery(rootEl, sel);
+      rootEl.querySelectorAll = (sel) => fakeQueryAll(rootEl, sel);
+      this.shadowRoot = rootEl;
+      return rootEl;
+    }
+    getAttribute(k) {
+      if (k === "id") return this.id || null;
+      return this.attrs.has(k) ? this.attrs.get(k) : null;
+    }
+    setAttribute(k, v) {
+      this.attrs.set(k, String(v));
+    }
+    removeAttribute(k) {
+      this.attrs.delete(k);
+    }
+    contains(other) {
+      let cur = other;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentNode;
+      }
+      return false;
+    }
+    getBoundingClientRect() {
+      return { left: 10, top: 20, width: 200, height: 80 };
+    }
+    addEventListener() {}
+    removeEventListener() {}
+    focus() {}
+    blur() {}
+    closest() {
+      return null;
+    }
+    querySelector(sel) {
+      return fakeQuery(this, sel);
+    }
+    querySelectorAll(sel) {
+      return fakeQueryAll(this, sel);
+    }
+  }
+
+  function fakeQueryAll(rootEl, sel) {
+    const out = [];
+    const walk = (node) => {
+      for (const ch of node.children) {
+        if (sel.startsWith("#") && ch.id === sel.slice(1)) out.push(ch);
+        else if (sel.startsWith(".") && ch.classList.contains(sel.slice(1))) out.push(ch);
+        else if (sel.startsWith("[") && sel.endsWith("]")) {
+          const inner = sel.slice(1, -1);
+          const eqIdx = inner.indexOf("=");
+          if (eqIdx < 0) {
+            if (ch.attrs.has(inner)) out.push(ch);
+          } else {
+            const k = inner.slice(0, eqIdx);
+            const v = inner.slice(eqIdx + 1).replace(/^["']|["']$/g, "");
+            if (ch.attrs.get(k) === v) out.push(ch);
+          }
+        }
+        walk(ch);
+      }
+    };
+    walk(rootEl);
+    return out;
+  }
+
+  function fakeQuery(rootEl, sel) {
+    const parts = sel.trim().split(/\s+/);
+    if (parts.length > 1) {
+      let cur = rootEl;
+      for (const p of parts) {
+        cur = fakeQuery(cur, p);
+        if (!cur) return null;
+      }
+      return cur;
+    }
+    return fakeQueryAll(rootEl, sel)[0] || null;
+  }
+
+  const htmlEl = new FakeElement("html", { style: { "--accent-primary": "#22d3ee", "--gap-grid": "16px" } });
+  const bodyEl = new FakeElement("body");
+  htmlEl.appendChild(bodyEl);
+
+  const container = new FakeElement("div", { classes: ["cards"] });
+  const card1 = new FakeElement("article", {
+    classes: ["card"],
+    attrs: { "data-testid": "card-one" },
+    textContent: "旧标题",
+    style: { padding: "12px", color: "rgb(255, 255, 255)" }
+  });
+  card1.__reactFiber$test = {
+    type: Object.assign(function HeroCard() {}, { displayName: "HeroCard" }),
+    _debugSource: { fileName: "src/components/HeroCard.tsx", lineNumber: 42 },
+    return: null
+  };
+  const card2 = new FakeElement("article", {
+    classes: ["card"],
+    attrs: { "data-testid": "card-two" },
+    textContent: "第二张卡片"
+  });
+  container.appendChild(card1);
+  container.appendChild(card2);
+  bodyEl.appendChild(container);
+
+  const documentObj = {
+    title: "Test Page",
+    readyState: "complete",
+    documentElement: htmlEl,
+    body: bodyEl,
+    activeElement: null,
+    styleSheets: [
+      {
+        cssRules: [
+          {
+            selectorText: ":root",
+            style: makeStyle({ "--accent-primary": "#22d3ee", "--gap-grid": "16px" })
+          }
+        ]
+      }
+    ],
+    createElement(tag) {
+      return new FakeElement(tag);
+    },
+    addEventListener(ev, fn) {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    removeEventListener() {},
+    _emit(ev, payload) {
+      (listeners.get(ev) || []).forEach((fn) => fn(payload));
+    }
+  };
+
+  const windowObj = {
+    document: documentObj,
+    innerWidth: 1280,
+    innerHeight: 800,
+    getComputedStyle(el) {
+      return el.style;
+    },
+    addEventListener() {}
+  };
+  windowObj.window = windowObj;
+
+  return { windowObj, documentObj, htmlEl, container, card1, card2 };
+}
+
+test("1. core/ai-ui-tuner.js syntax is valid and matches extension/ai-ui-tuner.js", () => {
+  const corePath = path.join(root, "core", "ai-ui-tuner.js");
+  const extPath = path.join(root, "extension", "ai-ui-tuner.js");
+  const coreSrc = fs.readFileSync(corePath, "utf8");
+  const extSrc = fs.readFileSync(extPath, "utf8");
+
+  assert.doesNotThrow(() => new Function(coreSrc));
+  const shaCore = crypto.createHash("sha256").update(coreSrc).digest("hex");
+  const shaExt = crypto.createHash("sha256").update(extSrc).digest("hex");
+  assert.equal(shaCore, shaExt, "core/ai-ui-tuner.js and extension/ai-ui-tuner.js must match");
+});
+
+test("2. Shadow DOM workbench mounts, toggles idempotently, edits text/styles/CSS vars, deletes/restores, reorders, and exports AI Patch", () => {
+  const src = fs.readFileSync(path.join(root, "core", "ai-ui-tuner.js"), "utf8");
+  const { windowObj, card1, card2, container } = createFakeDom();
+
+  const ctx = vm.createContext({
+    window: windowObj,
+    document: windowObj.document,
+    globalThis: windowObj,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Math,
+    setTimeout,
+    clearTimeout
+  });
+
+  vm.runInContext(src, ctx);
+  const api = windowObj.__AI_UI_TUNER__;
+  assert.ok(api, "__AI_UI_TUNER__ should be exposed");
+  assert.equal(api.isOpen(), false);
+
+  // Re-injecting script should toggle open
+  vm.runInContext(src, ctx);
+  assert.equal(api.isOpen(), true);
+
+  // Verify CSS variable discovery
+  assert.equal(api._state.cssVars.has("--accent-primary"), true);
+  assert.equal(api._state.cssVars.has("--gap-grid"), true);
+
+  // Select card1, trigger inline text edit & commit
+  api._state.selectedEl = card1;
+  windowObj.document.querySelector = () => null;
+  const host = windowObj.document.documentElement.children.find((c) => c.id === "ai-ui-tuner-host");
+  assert.ok(host, "Shadow DOM host should mount on documentElement");
+  assert.equal(host.dataset.aiUiTuner, "true");
+
+  // Re-render element panel and simulate actions via shadow UI
+  api.open();
+  const editBtn = host.shadowRoot.querySelector("#eEditText");
+  assert.ok(editBtn, "Edit text button should render when card1 selected");
+  editBtn.onclick();
+  card1.textContent = "新标题文案";
+  windowObj.document._emit("keydown", { key: "Enter", shiftKey: false, preventDefault() {} });
+
+  // Trigger style edit via range slider
+  const padInput = host.shadowRoot.querySelector("#rPad");
+  padInput.value = "24";
+  padInput.onchange();
+  assert.equal(card1.style.getPropertyValue("padding"), "24px");
+
+  // Edit CSS variable in Theme tab
+  const accentPicker = host.shadowRoot.querySelector('[data-var-color="--accent-primary"]');
+  assert.ok(accentPicker, "Theme tab should render --accent-primary color picker");
+  accentPicker.value = "#ff5500";
+  accentPicker.oninput();
+  assert.equal(windowObj.document.documentElement.style.getPropertyValue("--accent-primary"), "#ff5500");
+
+  // Reorder card2 before card1
+  api._state.selectedEl = card2;
+  api.open();
+  host.shadowRoot.querySelector("#eMovePrev").onclick();
+  assert.equal(container.children[0], card2);
+
+  // Delete card2, then check export, then undo
+  host.shadowRoot.querySelector("#eDelete").onclick();
+  assert.equal(card2.style.getPropertyValue("display"), "none");
+
+  const patch = api.exportPatch();
+  assert.match(patch, /# AI UI Patch 改码单/);
+  assert.match(patch, /## 1\. 删除 \/ 隐藏的模块/);
+  assert.match(patch, /card-two/);
+  assert.match(patch, /## 2\. 模块顺序调整/);
+  assert.match(patch, /## 3\. 文字文案修改/);
+  assert.match(patch, /旧标题.*新标题文案/);
+  assert.match(patch, /## 4\. 元素样式与尺寸微调/);
+  assert.match(patch, /## 5\. 全局主题 CSS 变量修改/);
+  assert.match(patch, /--accent-primary: #ff5500/);
+  assert.match(patch, /HeroCard/);
+  assert.match(patch, /src\/components\/HeroCard\.tsx:42/);
+
+  // Undo deletion restores card2
+  api.undo();
+  assert.notEqual(card2.style.getPropertyValue("display"), "none");
+
+  // Reset restores everything
+  api.resetAll();
+  assert.equal(api.exportPatch().includes("当前尚未记录任何改动"), true);
+});
+
+test("3. Extension MV3 manifest, background service worker, and PNG icon dimensions are valid", () => {
+  const manifestPath = path.join(root, "extension", "manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+
+  assert.equal(manifest.manifest_version, 3);
+  assert.ok(manifest.action, "action key must exist");
+  assert.equal(manifest.action.default_popup, undefined, "no default_popup when using action.onClicked");
+  assert.deepEqual(manifest.permissions, ["activeTab", "scripting"]);
+
+  const bg = fs.readFileSync(path.join(root, "extension", "background.js"), "utf8");
+  assert.match(bg, /async\s+function\s+injectOrToggle/);
+  assert.equal(/\.then\s*\(/.test(bg), false, "background.js must use async/await, not .then() chains");
+
+  for (const sz of [16, 48, 128]) {
+    const iconPath = path.join(root, "extension", "icons", `icon-${sz}.png`);
+    const buf = fs.readFileSync(iconPath);
+    assert.equal(buf.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", `icon-${sz}.png must have PNG magic bytes`);
+    const w = buf.readUInt32BE(16);
+    const h = buf.readUInt32BE(20);
+    assert.equal(w, sz);
+    assert.equal(h, sz);
+  }
+});
+
+test("4. Demo, README, and global Antigravity Skill files are present and aligned", () => {
+  const demo = fs.readFileSync(path.join(root, "demo", "index.html"), "utf8");
+  assert.match(demo, /\.\.\/core\/ai-ui-tuner\.js/);
+
+  const repoSkill = fs.readFileSync(path.join(root, "skill", "SKILL.md"), "utf8");
+  const globalSkill = fs.readFileSync("C:/Users/11520/.gemini/config/skills/ai-ui-tuner/SKILL.md", "utf8");
+  assert.equal(repoSkill, globalSkill, "Repo skill and global skill copy must match");
+
+  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+  assert.match(readme, /Ctrl\+Shift\+U/);
+  assert.match(readme, /Manifest V3/);
+});

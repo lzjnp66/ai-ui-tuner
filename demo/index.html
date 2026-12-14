@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI UI Tuner · 通用前端调参演示页</title>
+  <style>
+    :root {
+      --bg-base: #0b0f17;
+      --panel-bg: #131a26;
+      --card-bg: #182232;
+      --border-color: rgba(148, 163, 184, 0.2);
+      --accent-primary: #22d3ee;
+      --accent-secondary: #6366f1;
+      --text-main: #f1f5f9;
+      --text-muted: #94a3b8;
+      --radius-card: 12px;
+      --gap-grid: 16px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+      background:
+        radial-gradient(60% 50% at 15% 10%, color-mix(in oklab, var(--accent-primary) 16%, transparent), transparent 65%),
+        radial-gradient(50% 45% at 85% 85%, color-mix(in oklab, var(--accent-secondary) 18%, transparent), transparent 65%),
+        var(--bg-base);
+      color: var(--text-main);
+    }
+    .shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 24px;
+      display: grid;
+      grid-template-columns: 230px minmax(0, 1fr);
+      gap: var(--gap-grid);
+    }
+    .sidebar {
+      background: var(--panel-bg);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-card);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .brand { font-size: 16px; font-weight: 700; color: var(--accent-primary); margin-bottom: 8px; }
+    .nav-item {
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      color: var(--text-main);
+      cursor: pointer;
+    }
+    .nav-item.active {
+      border-color: var(--accent-primary);
+      background: color-mix(in oklab, var(--accent-primary) 16%, var(--card-bg));
+    }
+    .main { display: flex; flex-direction: column; gap: var(--gap-grid); }
+    .header {
+      background: var(--panel-bg);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-card);
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .header h1 { margin: 0; font-size: 18px; }
+    .header p { margin: 4px 0 0; font-size: 13px; color: var(--text-muted); }
+    .cta {
+      padding: 8px 16px;
+      border-radius: 8px;
+      border: 0;
+      background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+      color: #090d16;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: var(--gap-grid);
+    }
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-card);
+      padding: 16px;
+    }
+    .card h3 { margin: 0 0 6px; font-size: 15px; }
+    .card p { margin: 0; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">AI UI Tuner Demo</div>
+      <div class="nav-item active" data-testid="nav-overview">概览面板</div>
+      <div class="nav-item" data-testid="nav-components">组件实验室</div>
+      <div class="nav-item" data-testid="nav-theme">主题配色</div>
+      <div class="nav-item" data-testid="nav-settings">系统设置</div>
+    </aside>
+
+    <main class="main">
+      <header class="header">
+        <div>
+          <h1>任意前端页面直接挂上就能调</h1>
+          <p>按 Ctrl+Shift+U 或点击右下角悬浮胶囊呼出工作台，试着点选卡片、双击改字、拖动右下角或删掉模块。</p>
+        </div>
+        <button class="cta" type="button" onclick="window.__AI_UI_TUNER__ && window.__AI_UI_TUNER__.open()">立即调参</button>
+      </header>
+
+      <section class="cards">
+        <article class="card">
+          <h3>1. 原地改字</h3>
+          <p>双击任意标题或说明文字，直接输入新文案，自动记录改前改后对比。</p>
+        </article>
+        <article class="card">
+          <h3>2. 拖拽调尺寸与间距</h3>
+          <p>选中后可拖拽右下角手柄调宽高，或滑块微调 padding、margin、gap 和圆角。</p>
+        </article>
+        <article class="card">
+          <h3>3. 删除与换序</h3>
+          <p>一键隐藏不需要的区块或前后调序，误删可在「回收站」随时恢复。</p>
+        </article>
+        <article class="card">
+          <h3>4. 自动抓 CSS 变量</h3>
+          <p>切到「主题」页，自动列出上方 --accent-primary 等全部 CSS 变量实时配色。</p>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <script>window.__AI_UI_TUNER_AUTO_OPEN__ = true;</script>
+  <script src="../core/ai-ui-tuner.js"></script>
+</body>
+</html>

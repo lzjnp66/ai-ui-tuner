@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "AI UI Tuner",
+  "version": "1.0.0",
+  "description": "通用前端 UI 悬浮调参工作台：任意网页点选改字、拖拽尺寸、删隐调序、扫 CSS 变量并导出 AI 精准改码单。",
+  "permissions": ["activeTab", "scripting"],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "AI UI Tuner (Ctrl+Shift+U)",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "commands": {
+    "toggle-tuner": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+U",
+        "mac": "Command+Shift+U"
+      },
+      "description": "打开或关闭 AI UI 调参工作台"
+    }
+  }
+}

@@ -1,0 +1,1267 @@
+/*!
+ * AI UI Tuner v1.0.0
+ * Universal zero-dependency Shadow DOM UI adjustment workbench for AI-generated frontends.
+ * Shortcut: Ctrl+Shift+U (toggle) | Esc (cancel pick/edit) | Ctrl+Z (undo)
+ */
+(function (global) {
+  "use strict";
+
+  if (!global || !global.document) return;
+  var doc = global.document;
+
+  if (global.__AI_UI_TUNER__ && typeof global.__AI_UI_TUNER__.toggle === "function") {
+    global.__AI_UI_TUNER__.toggle();
+    return;
+  }
+
+  var HOST_ID = "ai-ui-tuner-host";
+  var VERSION = "1.0.0";
+
+  var state = {
+    open: false,
+    picking: true,
+    activeTab: "element", // element | theme | trash | export
+    selectedEl: null,
+    hoveredEl: null,
+    editingEl: null,
+    editingOrigText: "",
+    textEdits: new Map(),     // el -> { el, selector, framework, orig, next }
+    deletedNodes: new Map(),  // el -> { el, selector, framework, label, prevDisplay, prevPriority }
+    styleEdits: new Map(),    // el -> { el, selector, framework, props: Map<prop, { orig, next }> }
+    reorders: [],             // { el, selector, framework, fromIndex, toIndex, summary }
+    cssVarEdits: new Map(),   // name -> { name, orig, next }
+    cssVars: new Map(),       // name -> { name, value, type, source }
+    undoStack: [],
+    panelPos: null            // { left, top }
+  };
+
+  var hostEl = null;
+  var shadow = null;
+  var ui = {};
+  var rafOverlay = 0;
+
+  /* ------------------------------------------------------------------ Utilities */
+  function isHostNode(node) {
+    if (!node) return false;
+    if (node === hostEl || node === doc.documentElement || node === doc.body) {
+      return node === hostEl;
+    }
+    var cur = node;
+    while (cur) {
+      if (cur === hostEl) return true;
+      if (cur.dataset && cur.dataset.aiUiTuner === "true") return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  function isSelectable(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (isHostNode(el)) return false;
+    var tag = (el.tagName || "").toUpperCase();
+    if (tag === "HTML" || tag === "HEAD" || tag === "SCRIPT" || tag === "STYLE" || tag === "LINK" || tag === "META") {
+      return false;
+    }
+    if (state.deletedNodes.has(el)) return false;
+    return true;
+  }
+
+  function escHtml(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
+    });
+  }
+
+  function getElementIndex(el) {
+    if (!el || !el.parentElement) return 0;
+    var idx = 0;
+    var sibs = el.parentElement.children;
+    for (var i = 0; i < sibs.length; i++) {
+      if (sibs[i] === el) return idx;
+      idx++;
+    }
+    return idx;
+  }
+
+  function buildSelector(el) {
+    if (!el || el.nodeType !== 1) return "";
+    if (el.id && /^[A-Za-z_][\w-]*$/.test(el.id)) {
+      return "#" + el.id;
+    }
+    var parts = [];
+    var cur = el;
+    var depth = 0;
+    while (cur && cur.nodeType === 1 && cur !== doc.documentElement && depth < 5) {
+      if (cur.id && /^[A-Za-z_][\w-]*$/.test(cur.id)) {
+        parts.unshift("#" + cur.id);
+        break;
+      }
+      var testId = cur.getAttribute ? cur.getAttribute("data-testid") : null;
+      if (testId) {
+        parts.unshift('[data-testid="' + testId.replace(/"/g, '\\"') + '"]');
+        break;
+      }
+      var tag = (cur.tagName || "div").toLowerCase();
+      var seg = tag;
+      var clsList = [];
+      if (cur.classList && cur.classList.length) {
+        for (var i = 0; i < cur.classList.length && clsList.length < 2; i++) {
+          var cn = cur.classList[i];
+          if (cn && !/^(hover|active|focus|selected|open|show|hidden|ng-|css-)/.test(cn) && cn.length < 32) {
+            clsList.push(cn);
+          }
+        }
+      }
+      if (clsList.length) {
+        seg += "." + clsList.join(".");
+      } else if (cur.parentElement) {
+        var sameTag = 0;
+        var nth = 1;
+        var ch = cur.parentElement.children;
+        for (var j = 0; j < ch.length; j++) {
+          if ((ch[j].tagName || "").toLowerCase() === tag) {
+            sameTag++;
+            if (ch[j] === cur) nth = sameTag;
+          }
+        }
+        if (sameTag > 1) seg += ":nth-of-type(" + nth + ")";
+      }
+      parts.unshift(seg);
+      cur = cur.parentElement;
+      depth++;
+    }
+    return parts.join(" > ");
+  }
+
+  function probeFramework(el) {
+    if (!el) return null;
+    try {
+      var keys = Object.keys(el);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        if (k.indexOf("__reactFiber$") === 0 || k.indexOf("__reactInternalInstance$") === 0) {
+          var fiber = el[k];
+          var hops = 0;
+          while (fiber && hops < 18) {
+            var t = fiber.type;
+            var name = typeof t === "function" ? (t.displayName || t.name) : (t && t.displayName);
+            if (name) {
+              var src = fiber._debugSource;
+              var loc = src && src.fileName ? (src.fileName + (src.lineNumber ? ":" + src.lineNumber : "")) : "";
+              return { framework: "React", component: name, source: loc };
+            }
+            fiber = fiber.return;
+            hops++;
+          }
+        }
+        if (k === "__vueParentComponent" && el[k]) {
+          var vComp = el[k];
+          var vType = vComp.type || {};
+          var vName = vType.name || vType.__name || "";
+          var vFile = vType.__file || "";
+          if (vName || vFile) {
+            return { framework: "Vue", component: vName || "Component", source: vFile };
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function formatAnchor(selector, fw) {
+    if (fw && fw.component) {
+      return "`" + selector + "` (组件: `" + fw.component + "`" + (fw.source ? " @ `" + fw.source + "`" : "") + ")";
+    }
+    return "`" + selector + "`";
+  }
+
+  function getShortLabel(el) {
+    if (!el) return "";
+    var tag = (el.tagName || "div").toLowerCase();
+    var id = el.id ? "#" + el.id : "";
+    var cls = el.classList && el.classList.length ? "." + Array.prototype.slice.call(el.classList, 0, 2).join(".") : "";
+    return tag + id + cls;
+  }
+
+  function computedStyleOf(el) {
+    try {
+      if (global.getComputedStyle) return global.getComputedStyle(el);
+    } catch (_) {}
+    return el.style || {};
+  }
+
+  function rgbToHex(val) {
+    if (!val) return "#000000";
+    var v = String(val).trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(v)) return v.toLowerCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(v)) {
+      return ("#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3]).toLowerCase();
+    }
+    var m = v.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (!m) return null;
+    function hex2(n) {
+      var s = Math.max(0, Math.min(255, Number(n))).toString(16);
+      return s.length === 1 ? "0" + s : s;
+    }
+    return "#" + hex2(m[1]) + hex2(m[2]) + hex2(m[3]);
+  }
+
+  function parsePx(val, fallback) {
+    var m = String(val || "").match(/(-?\d+(?:\.\d+)?)\s*px/);
+    return m ? Math.round(parseFloat(m[1])) : (fallback || 0);
+  }
+
+  function parseBlurPx(val) {
+    var m = String(val || "").match(/blur\(\s*(\d+(?:\.\d+)?)px\s*\)/i);
+    return m ? Math.round(parseFloat(m[1])) : 0;
+  }
+
+  /* ------------------------------------------------------------------ CSS Variable Scanner */
+  function classifyVar(val) {
+    var v = String(val || "").trim();
+    if (/^(#[0-9a-fA-F]{3,8}|rgba?\(|hsla?\(|oklch\(|oklab\()/i.test(v)) return "color";
+    if (/^-?\d+(?:\.\d+)?px$/i.test(v)) return "px";
+    if (/^-?\d+(?:\.\d+)?%$/i.test(v)) return "percent";
+    return "text";
+  }
+
+  function scanCssVariables() {
+    var found = new Map();
+    var rootStyle = doc.documentElement ? doc.documentElement.style : null;
+    var rootComputed = computedStyleOf(doc.documentElement);
+
+    function recordVar(name, rawVal, source) {
+      if (!name || name.indexOf("--") !== 0) return;
+      if (name.indexOf("--ai-tuner-") === 0) return;
+      var val = (rootComputed && typeof rootComputed.getPropertyValue === "function")
+        ? (rootComputed.getPropertyValue(name).trim() || String(rawVal || "").trim())
+        : String(rawVal || "").trim();
+      if (!val) return;
+      if (!found.has(name)) {
+        found.set(name, { name: name, value: val, type: classifyVar(val), source: source });
+      }
+    }
+
+    try {
+      var sheets = doc.styleSheets || [];
+      for (var i = 0; i < sheets.length; i++) {
+        var rules = null;
+        try { rules = sheets[i].cssRules; } catch (_) { continue; }
+        if (!rules) continue;
+        for (var j = 0; j < rules.length; j++) {
+          var rule = rules[j];
+          if (!rule || !rule.style) continue;
+          var sel = rule.selectorText || "";
+          if (sel === ":root" || sel === "html" || sel.indexOf(":root") >= 0) {
+            for (var k = 0; k < rule.style.length; k++) {
+              var prop = rule.style[k];
+              if (prop && prop.indexOf("--") === 0) {
+                recordVar(prop, rule.style.getPropertyValue(prop), "stylesheet");
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (rootStyle) {
+      for (var m = 0; m < rootStyle.length; m++) {
+        var pName = rootStyle[m];
+        if (pName && pName.indexOf("--") === 0) {
+          recordVar(pName, rootStyle.getPropertyValue(pName), "inline");
+        }
+      }
+    }
+
+    state.cssVars = found;
+    return found;
+  }
+
+  /* ------------------------------------------------------------------ Undo & Mutations */
+  function pushUndo(action) {
+    state.undoStack.push(action);
+    if (state.undoStack.length > 60) state.undoStack.shift();
+    updateButtons();
+  }
+
+  function applyStyleProp(el, prop, nextVal, recordUndo) {
+    if (!el) return;
+    var entry = state.styleEdits.get(el);
+    if (!entry) {
+      entry = {
+        el: el,
+        selector: buildSelector(el),
+        framework: probeFramework(el),
+        props: new Map()
+      };
+      state.styleEdits.set(el, entry);
+    }
+    var prevInline = el.style.getPropertyValue(prop);
+    var cs = computedStyleOf(el);
+    var origComputed = (cs && typeof cs.getPropertyValue === "function" ? cs.getPropertyValue(prop) : cs[prop]) || prevInline || "";
+    if (!entry.props.has(prop)) {
+      entry.props.set(prop, { orig: String(origComputed).trim() || "(unset)", origInline: prevInline, next: nextVal });
+    } else {
+      entry.props.get(prop).next = nextVal;
+    }
+    el.style.setProperty(prop, nextVal);
+
+    if (recordUndo) {
+      pushUndo({
+        type: "style",
+        el: el,
+        prop: prop,
+        prevInline: prevInline
+      });
+    }
+    scheduleOverlay();
+    refreshExportTab();
+  }
+
+  function deleteElement(el) {
+    if (!isSelectable(el)) return;
+    var prevDisplay = el.style.getPropertyValue("display");
+    var prevPriority = el.style.getPropertyPriority("display");
+    var info = {
+      el: el,
+      selector: buildSelector(el),
+      framework: probeFramework(el),
+      label: getShortLabel(el),
+      prevDisplay: prevDisplay,
+      prevPriority: prevPriority
+    };
+    state.deletedNodes.set(el, info);
+    el.style.setProperty("display", "none", "important");
+    pushUndo({ type: "delete", el: el });
+    if (state.selectedEl === el) {
+      state.selectedEl = el.parentElement && isSelectable(el.parentElement) ? el.parentElement : null;
+    }
+    if (state.hoveredEl === el) state.hoveredEl = null;
+    renderAll();
+    showToast("已隐藏 " + info.label + "（可在回收站恢复）");
+  }
+
+  function restoreElement(el) {
+    var info = state.deletedNodes.get(el);
+    if (!info) return;
+    if (info.prevDisplay) {
+      el.style.setProperty("display", info.prevDisplay, info.prevPriority || "");
+    } else {
+      el.style.removeProperty("display");
+    }
+    state.deletedNodes.delete(el);
+    state.selectedEl = el;
+    renderAll();
+    showToast("已恢复 " + info.label);
+  }
+
+  function reorderElement(el, dir) {
+    if (!el || !el.parentElement) return;
+    var parent = el.parentElement;
+    var fromIdx = getElementIndex(el);
+    var target = dir < 0 ? el.previousElementSibling : el.nextElementSibling;
+    while (target && isHostNode(target)) {
+      target = dir < 0 ? target.previousElementSibling : target.nextElementSibling;
+    }
+    if (!target) {
+      showToast(dir < 0 ? "已经是第一个子元素" : "已经是最后一个子元素");
+      return;
+    }
+    if (dir < 0) {
+      parent.insertBefore(el, target);
+    } else {
+      parent.insertBefore(target, el);
+    }
+    var toIdx = getElementIndex(el);
+    state.reorders.push({
+      el: el,
+      selector: buildSelector(el),
+      framework: probeFramework(el),
+      fromIndex: fromIdx,
+      toIndex: toIdx,
+      summary: "同级顺序由第 " + (fromIdx + 1) + " 位调整到第 " + (toIdx + 1) + " 位"
+    });
+    pushUndo({ type: "reorder", el: el, dir: -dir });
+    scheduleOverlay();
+    refreshExportTab();
+    showToast("已将元素调换至第 " + (toIdx + 1) + " 位");
+  }
+
+  function startInlineTextEdit(el) {
+    if (!isSelectable(el)) return;
+    if (state.editingEl && state.editingEl !== el) commitInlineTextEdit();
+    state.editingEl = el;
+    state.editingOrigText = el.textContent || "";
+    el.setAttribute("contenteditable", "true");
+    el.dataset.aiUiTunerEditing = "true";
+    try { el.focus(); } catch (_) {}
+    updateButtons();
+    showToast("原地改字中：Enter 确认，Esc 取消");
+  }
+
+  function commitInlineTextEdit(cancel) {
+    var el = state.editingEl;
+    if (!el) return;
+    el.removeAttribute("contenteditable");
+    if (el.dataset) delete el.dataset.aiUiTunerEditing;
+    var nextText = el.textContent || "";
+    var origSnap = state.editingOrigText;
+    state.editingEl = null;
+    state.editingOrigText = "";
+
+    if (cancel) {
+      el.textContent = origSnap;
+      updateButtons();
+      scheduleOverlay();
+      return;
+    }
+
+    if (nextText !== origSnap) {
+      var existing = state.textEdits.get(el);
+      if (!existing) {
+        state.textEdits.set(el, {
+          el: el,
+          selector: buildSelector(el),
+          framework: probeFramework(el),
+          orig: origSnap,
+          next: nextText
+        });
+      } else {
+        existing.next = nextText;
+      }
+      pushUndo({ type: "text", el: el, prevText: origSnap });
+      renderTrashTab();
+      refreshExportTab();
+      showToast("已记录文案修改");
+    }
+    updateButtons();
+    scheduleOverlay();
+  }
+
+  function setCssVar(name, nextVal, recordUndo) {
+    var info = state.cssVars.get(name);
+    var origVal = info ? info.value : (computedStyleOf(doc.documentElement).getPropertyValue(name).trim() || nextVal);
+    var prevInline = doc.documentElement.style.getPropertyValue(name);
+    var edit = state.cssVarEdits.get(name);
+    if (!edit) {
+      edit = { name: name, orig: origVal, origInline: prevInline, next: nextVal };
+      state.cssVarEdits.set(name, edit);
+    } else {
+      edit.next = nextVal;
+    }
+    doc.documentElement.style.setProperty(name, nextVal);
+    if (recordUndo) {
+      pushUndo({ type: "cssvar", name: name, prevInline: prevInline });
+    }
+    refreshExportTab();
+  }
+
+  function undo() {
+    if (state.editingEl) {
+      commitInlineTextEdit(true);
+      return;
+    }
+    var act = state.undoStack.pop();
+    if (!act) return;
+    if (act.type === "delete") {
+      restoreElement(act.el);
+      return;
+    }
+    if (act.type === "text") {
+      var prev = act.prevText;
+      act.el.textContent = prev;
+      var te = state.textEdits.get(act.el);
+      if (te) {
+        if (te.orig === prev) state.textEdits.delete(act.el);
+        else te.next = prev;
+      }
+    } else if (act.type === "style") {
+      if (act.prevInline) act.el.style.setProperty(act.prop, act.prevInline);
+      else act.el.style.removeProperty(act.prop);
+      var se = state.styleEdits.get(act.el);
+      if (se && se.props.has(act.prop)) {
+        se.props.delete(act.prop);
+        if (se.props.size === 0) state.styleEdits.delete(act.el);
+      }
+    } else if (act.type === "cssvar") {
+      if (act.prevInline) doc.documentElement.style.setProperty(act.name, act.prevInline);
+      else doc.documentElement.style.removeProperty(act.name);
+      state.cssVarEdits.delete(act.name);
+    } else if (act.type === "reorder") {
+      var el = act.el;
+      var p = el && el.parentElement;
+      if (p) {
+        var t = act.dir < 0 ? el.previousElementSibling : el.nextElementSibling;
+        if (t && !isHostNode(t)) {
+          if (act.dir < 0) p.insertBefore(el, t);
+          else p.insertBefore(t, el);
+        }
+      }
+      state.reorders.pop();
+    }
+    renderAll();
+    showToast("已撤销上一步操作");
+  }
+
+  function resetAll() {
+    if (state.editingEl) commitInlineTextEdit(true);
+    state.deletedNodes.forEach(function (info, el) {
+      if (info.prevDisplay) el.style.setProperty("display", info.prevDisplay, info.prevPriority || "");
+      else el.style.removeProperty("display");
+    });
+    state.deletedNodes.clear();
+
+    state.textEdits.forEach(function (t, el) {
+      el.textContent = t.orig;
+    });
+    state.textEdits.clear();
+
+    state.styleEdits.forEach(function (se, el) {
+      se.props.forEach(function (pInfo, prop) {
+        if (pInfo.origInline) el.style.setProperty(prop, pInfo.origInline);
+        else el.style.removeProperty(prop);
+      });
+    });
+    state.styleEdits.clear();
+
+    state.cssVarEdits.forEach(function (ce, name) {
+      if (ce.origInline) doc.documentElement.style.setProperty(name, ce.origInline);
+      else doc.documentElement.style.removeProperty(name);
+    });
+    state.cssVarEdits.clear();
+
+    state.reorders = [];
+    state.undoStack = [];
+    renderAll();
+    showToast("已还原全部页面修改");
+  }
+
+  /* ------------------------------------------------------------------ AI Patch Export */
+  function countTotalChanges() {
+    var styleCount = 0;
+    state.styleEdits.forEach(function (se) { styleCount += se.props.size; });
+    return state.deletedNodes.size + state.reorders.length + state.textEdits.size + styleCount + state.cssVarEdits.size;
+  }
+
+  function exportPatch() {
+    var total = countTotalChanges();
+    var lines = [];
+    lines.push("# AI UI Patch 改码单");
+    lines.push("> 页面标题: " + (doc.title || "未命名页面") + " | 变更总计: " + total + " 项");
+    lines.push("");
+
+    if (state.deletedNodes.size > 0) {
+      lines.push("## 1. 删除 / 隐藏的模块");
+      state.deletedNodes.forEach(function (info) {
+        lines.push("- 移除 " + formatAnchor(info.selector, info.framework) + "（原元素: `" + info.label + "`）");
+      });
+      lines.push("");
+    }
+
+    if (state.reorders.length > 0) {
+      lines.push("## 2. 模块顺序调整");
+      state.reorders.forEach(function (r) {
+        lines.push("- 移动 " + formatAnchor(r.selector, r.framework) + "：" + r.summary);
+      });
+      lines.push("");
+    }
+
+    if (state.textEdits.size > 0) {
+      lines.push("## 3. 文字文案修改");
+      state.textEdits.forEach(function (t) {
+        lines.push("- " + formatAnchor(t.selector, t.framework) + ": `" + t.orig.trim() + "` -> `" + t.next.trim() + "`");
+      });
+      lines.push("");
+    }
+
+    if (state.styleEdits.size > 0) {
+      lines.push("## 4. 元素样式与尺寸微调");
+      state.styleEdits.forEach(function (se) {
+        lines.push("- " + formatAnchor(se.selector, se.framework) + ":");
+        se.props.forEach(function (pInfo, prop) {
+          lines.push("  - `" + prop + "`: `" + pInfo.orig + "` -> `" + pInfo.next + "`");
+        });
+      });
+      lines.push("");
+    }
+
+    if (state.cssVarEdits.size > 0) {
+      lines.push("## 5. 全局主题 CSS 变量修改");
+      lines.push("```css");
+      lines.push(":root {");
+      state.cssVarEdits.forEach(function (ce) {
+        lines.push("  " + ce.name + ": " + ce.next + "; /* 原: " + ce.orig + " */");
+      });
+      lines.push("}");
+      lines.push("```");
+      lines.push("");
+    }
+
+    if (total === 0) {
+      lines.push("当前尚未记录任何改动。请在页面上点选元素进行改字、调样式、删除或调整全局主题变量。");
+    }
+
+    return lines.join("\n");
+  }
+
+  /* ------------------------------------------------------------------ Shadow DOM Workbench UI */
+  function buildShadowUi() {
+    hostEl = doc.createElement("div");
+    hostEl.id = HOST_ID;
+    hostEl.dataset.aiUiTuner = "true";
+    hostEl.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none;";
+
+    shadow = hostEl.attachShadow ? hostEl.attachShadow({ mode: "open" }) : hostEl;
+
+    var style = doc.createElement("style");
+    style.textContent = [
+      ":host{all:initial;font-family:'Microsoft YaHei UI','Segoe UI',system-ui,sans-serif;font-size:13px;color:#e2e8f0;}",
+      "*{box-sizing:border-box;}",
+      ".pill{position:fixed;right:16px;bottom:16px;pointer-events:auto;display:flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:rgba(15,23,42,0.9);color:#f8fafc;border:1px solid rgba(56,189,248,0.55);box-shadow:0 8px 24px rgba(0,0,0,0.45);cursor:pointer;backdrop-filter:blur(12px);font-size:12px;font-weight:600;}",
+      ".pill:hover{border-color:#22d3ee;transform:translateY(-1px);}",
+      ".pill-dot{width:8px;height:8px;border-radius:50%;background:#22d3ee;box-shadow:0 0 8px #22d3ee;}",
+      ".hidden{display:none!important;}",
+      ".hover-box,.select-box{position:fixed;pointer-events:none;border-radius:4px;transition:all 0.05s ease-out;}",
+      ".hover-box{border:1.5px dashed #38bdf8;background:rgba(56,189,248,0.08);z-index:1;}",
+      ".select-box{border:2px solid #22d3ee;background:rgba(34,211,238,0.06);box-shadow:0 0 0 1px rgba(15,23,42,0.8);z-index:2;}",
+      ".box-tag{position:absolute;left:0;top:-22px;padding:2px 6px;border-radius:4px;background:#0f172a;color:#38bdf8;border:1px solid rgba(56,189,248,0.5);font-size:11px;white-space:nowrap;font-family:ui-monospace,monospace;}",
+      ".resize-handle{position:absolute;right:-6px;bottom:-6px;width:12px;height:12px;border-radius:3px;background:#22d3ee;border:2px solid #0f172a;pointer-events:auto;cursor:nwse-resize;}",
+      ".panel{position:fixed;top:16px;right:16px;width:368px;max-width:calc(100vw - 24px);max-height:calc(100vh - 32px);display:flex;flex-direction:column;pointer-events:auto;background:rgba(15,23,42,0.92);color:#e2e8f0;border:1px solid rgba(56,189,248,0.35);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,0.6);backdrop-filter:blur(16px);overflow:hidden;z-index:10;}",
+      ".hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:rgba(30,41,59,0.75);border-bottom:1px solid rgba(255,255,255,0.1);cursor:move;user-select:none;}",
+      ".hd-title{display:flex;align-items:center;gap:7px;font-weight:700;font-size:13px;color:#f8fafc;}",
+      ".hd-ops{display:flex;align-items:center;gap:4px;}",
+      ".btn{padding:4px 9px;border-radius:6px;border:1px solid rgba(255,255,255,0.14);background:rgba(255,255,255,0.06);color:#e2e8f0;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:4px;}",
+      ".btn:hover{border-color:rgba(56,189,248,0.6);background:rgba(56,189,248,0.14);}",
+      ".btn:disabled{opacity:0.4;cursor:default;}",
+      ".btn.primary{background:linear-gradient(135deg,#22d3ee,#6366f1);color:#090d16;border-color:transparent;font-weight:700;}",
+      ".btn.danger{color:#fca5a5;border-color:rgba(248,113,113,0.35);}",
+      ".btn.danger:hover{background:rgba(239,68,68,0.22);}",
+      ".btn.active{background:rgba(34,211,238,0.22);border-color:#22d3ee;color:#fff;}",
+      ".tabs{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid rgba(255,255,255,0.1);background:rgba(15,23,42,0.7);}",
+      ".tab{padding:8px 4px;border:0;border-bottom:2px solid transparent;background:transparent;color:#94a3b8;font-size:12px;font-weight:600;cursor:pointer;}",
+      ".tab.active{color:#38bdf8;border-bottom-color:#22d3ee;}",
+      ".body{padding:12px;overflow-y:auto;flex:1 1 auto;display:flex;flex-direction:column;gap:10px;}",
+      ".card{padding:10px;border-radius:8px;background:rgba(30,41,59,0.55);border:1px solid rgba(255,255,255,0.08);display:flex;flex-direction:column;gap:8px;}",
+      ".row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;}",
+      ".grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}",
+      ".label{color:#94a3b8;font-size:11.5px;}",
+      ".mono{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;word-break:break-all;}",
+      "input[type='range']{width:100%;accent-color:#22d3ee;cursor:pointer;}",
+      "input[type='text'],textarea{width:100%;padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.14);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:12px;font-family:inherit;outline:none;}",
+      "input[type='text']:focus,textarea:focus{border-color:#22d3ee;}",
+      "input[type='color']{width:28px;height:24px;border:0;padding:0;background:transparent;cursor:pointer;}",
+      ".badge{padding:1px 6px;border-radius:999px;background:rgba(56,189,248,0.18);color:#38bdf8;font-size:11px;font-variant-numeric:tabular-nums;}",
+      ".toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:7px 14px;border-radius:999px;background:#0f172a;border:1px solid #22d3ee;color:#f8fafc;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.45);opacity:0;pointer-events:none;transition:opacity 0.2s;z-index:20;}"
+    ].join("");
+    shadow.appendChild(style);
+
+    var wrap = doc.createElement("div");
+    wrap.innerHTML = [
+      '<div class="hover-box hidden"><span class="box-tag"></span></div>',
+      '<div class="select-box hidden"><span class="box-tag"></span><div class="resize-handle" title="拖拽调整宽高"></div></div>',
+      '<div class="pill" title="点击打开 AI UI 调参台 (Ctrl+Shift+U)"><span class="pill-dot"></span><span>UI 调参 · Ctrl+Shift+U</span></div>',
+      '<div class="panel hidden">',
+      '  <div class="hd">',
+      '    <div class="hd-title"><span class="pill-dot"></span><span>AI UI 调参工作台</span></div>',
+      '    <div class="hd-ops">',
+      '      <button type="button" class="btn active" id="tPick">点选</button>',
+      '      <button type="button" class="btn" id="tUndo" disabled>撤销</button>',
+      '      <button type="button" class="btn" id="tClose" title="收起 (Ctrl+Shift+U)">×</button>',
+      '    </div>',
+      '  </div>',
+      '  <div class="tabs">',
+      '    <button type="button" class="tab active" data-tab="element">元素</button>',
+      '    <button type="button" class="tab" data-tab="theme">主题</button>',
+      '    <button type="button" class="tab" data-tab="trash">回收站 <span class="badge" id="bTrash">0</span></button>',
+      '    <button type="button" class="tab" data-tab="export">导出 <span class="badge" id="bDiff">0</span></button>',
+      '  </div>',
+      '  <div class="body">',
+      '    <div id="pElement"></div>',
+      '    <div id="pTheme" class="hidden"></div>',
+      '    <div id="pTrash" class="hidden"></div>',
+      '    <div id="pExport" class="hidden"></div>',
+      '  </div>',
+      '</div>',
+      '<div class="toast"></div>'
+    ].join("");
+    shadow.appendChild(wrap);
+
+    ui.hoverBox = shadow.querySelector(".hover-box");
+    ui.hoverTag = ui.hoverBox.querySelector(".box-tag");
+    ui.selectBox = shadow.querySelector(".select-box");
+    ui.selectTag = ui.selectBox.querySelector(".box-tag");
+    ui.resizeHandle = ui.selectBox.querySelector(".resize-handle");
+    ui.pill = shadow.querySelector(".pill");
+    ui.panel = shadow.querySelector(".panel");
+    ui.hd = shadow.querySelector(".hd");
+    ui.tPick = shadow.querySelector("#tPick");
+    ui.tUndo = shadow.querySelector("#tUndo");
+    ui.tClose = shadow.querySelector("#tClose");
+    ui.bTrash = shadow.querySelector("#bTrash");
+    ui.bDiff = shadow.querySelector("#bDiff");
+    ui.pElement = shadow.querySelector("#pElement");
+    ui.pTheme = shadow.querySelector("#pTheme");
+    ui.pTrash = shadow.querySelector("#pTrash");
+    ui.pExport = shadow.querySelector("#pExport");
+    ui.toast = shadow.querySelector(".toast");
+
+    (doc.documentElement || doc.body).appendChild(hostEl);
+    wirePanelEvents();
+  }
+
+  function showToast(msg) {
+    if (!ui.toast) return;
+    ui.toast.textContent = msg;
+    ui.toast.style.opacity = "1";
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(function () {
+      if (ui.toast) ui.toast.style.opacity = "0";
+    }, 2000);
+  }
+
+  function updateOverlayBoxes() {
+    rafOverlay = 0;
+    if (!ui.hoverBox || !ui.selectBox) return;
+    if (!state.open || !state.picking || !state.hoveredEl || state.hoveredEl === state.selectedEl || state.deletedNodes.has(state.hoveredEl)) {
+      ui.hoverBox.classList.add("hidden");
+    } else {
+      try {
+        var hr = state.hoveredEl.getBoundingClientRect();
+        ui.hoverBox.style.left = hr.left + "px";
+        ui.hoverBox.style.top = hr.top + "px";
+        ui.hoverBox.style.width = hr.width + "px";
+        ui.hoverBox.style.height = hr.height + "px";
+        ui.hoverTag.textContent = getShortLabel(state.hoveredEl) + " (" + Math.round(hr.width) + "×" + Math.round(hr.height) + ")";
+        ui.hoverBox.classList.remove("hidden");
+      } catch (_) {
+        ui.hoverBox.classList.add("hidden");
+      }
+    }
+
+    if (!state.open || !state.selectedEl || state.deletedNodes.has(state.selectedEl)) {
+      ui.selectBox.classList.add("hidden");
+    } else {
+      try {
+        var sr = state.selectedEl.getBoundingClientRect();
+        ui.selectBox.style.left = sr.left + "px";
+        ui.selectBox.style.top = sr.top + "px";
+        ui.selectBox.style.width = sr.width + "px";
+        ui.selectBox.style.height = sr.height + "px";
+        ui.selectTag.textContent = getShortLabel(state.selectedEl) + " (" + Math.round(sr.width) + "×" + Math.round(sr.height) + ")";
+        ui.selectBox.classList.remove("hidden");
+      } catch (_) {
+        ui.selectBox.classList.add("hidden");
+      }
+    }
+  }
+
+  function scheduleOverlay() {
+    if (rafOverlay) return;
+    if (typeof global.requestAnimationFrame === "function") {
+      rafOverlay = global.requestAnimationFrame(updateOverlayBoxes);
+    } else {
+      updateOverlayBoxes();
+    }
+  }
+
+  function updateButtons() {
+    if (!ui.tPick) return;
+    ui.tPick.classList.toggle("active", state.picking);
+    ui.tUndo.disabled = state.undoStack.length === 0;
+    ui.bTrash.textContent = String(state.deletedNodes.size);
+    ui.bDiff.textContent = String(countTotalChanges());
+  }
+
+  function renderElementTab() {
+    if (!ui.pElement) return;
+    var el = state.selectedEl;
+    if (!el || !isSelectable(el)) {
+      ui.pElement.innerHTML = [
+        '<div class="card">',
+        '  <div style="font-weight:600;color:#f8fafc;">未选中页面元素</div>',
+        '  <div class="label" style="line-height:1.55;">开启顶部「点选」后，在页面上单击任意区块即可选中；双击文字可直接原地编辑。</div>',
+        '</div>'
+      ].join("");
+      return;
+    }
+
+    var sel = buildSelector(el);
+    var fw = probeFramework(el);
+    var cs = computedStyleOf(el);
+    var rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : { width: 0, height: 0 };
+    var wVal = parsePx(cs.width, Math.round(rect.width));
+    var hVal = parsePx(cs.height, Math.round(rect.height));
+    var padVal = parsePx(cs.paddingTop, 0);
+    var marVal = parsePx(cs.marginTop, 0);
+    var gapVal = parsePx(cs.gap, 0);
+    var radVal = parsePx(cs.borderTopLeftRadius || cs.borderRadius, 0);
+    var fsVal = parsePx(cs.fontSize, 14);
+    var opVal = cs.opacity != null && cs.opacity !== "" ? Math.round(parseFloat(cs.opacity) * 100) : 100;
+    var blurVal = parseBlurPx(cs.backdropFilter || cs.webkitBackdropFilter);
+    var fgHex = rgbToHex(cs.color) || "#e2e8f0";
+    var bgHex = rgbToHex(cs.backgroundColor) || "#14181d";
+
+    ui.pElement.innerHTML = [
+      '<div class="card">',
+      '  <div class="row"><strong style="color:#f8fafc;">选中节点</strong><span class="badge">' + escHtml(getShortLabel(el)) + '</span></div>',
+      '  <div class="mono label">' + escHtml(sel) + '</div>',
+      fw ? ('  <div class="label">组件：<span class="mono" style="color:#38bdf8;">' + escHtml(fw.component + (fw.source ? " (" + fw.source + ")" : "")) + '</span></div>') : "",
+      '  <div class="grid2">',
+      '    <button type="button" class="btn" id="eParent">选父级 ↑</button>',
+      '    <button type="button" class="btn" id="eChild">选子级 ↓</button>',
+      '    <button type="button" class="btn" id="eEditText">✏️ 原地改字</button>',
+      '    <button type="button" class="btn danger" id="eDelete">🗑️ 删除 / 隐藏</button>',
+      '    <button type="button" class="btn" id="eMovePrev">← 前移一位</button>',
+      '    <button type="button" class="btn" id="eMoveNext">→ 后移一位</button>',
+      '  </div>',
+      '</div>',
+      '<div class="card">',
+      '  <div class="row"><strong style="color:#f8fafc;">尺寸与排版微调</strong><span class="label">或拖拽蓝框右下角</span></div>',
+      '  <div><div class="row"><span>宽度 (width)</span><span class="mono" id="vW">' + wVal + 'px</span></div><input type="range" id="rW" min="20" max="1600" value="' + wVal + '"></div>',
+      '  <div><div class="row"><span>高度 (height)</span><span class="mono" id="vH">' + hVal + 'px</span></div><input type="range" id="rH" min="16" max="1000" value="' + hVal + '"></div>',
+      '  <div><div class="row"><span>内边距 (padding)</span><span class="mono" id="vPad">' + padVal + 'px</span></div><input type="range" id="rPad" min="0" max="64" value="' + padVal + '"></div>',
+      '  <div><div class="row"><span>外边距 (margin)</span><span class="mono" id="vMar">' + marVal + 'px</span></div><input type="range" id="rMar" min="0" max="64" value="' + marVal + '"></div>',
+      '  <div><div class="row"><span>子项间距 (gap)</span><span class="mono" id="vGap">' + gapVal + 'px</span></div><input type="range" id="rGap" min="0" max="48" value="' + gapVal + '"></div>',
+      '  <div><div class="row"><span>圆角 (border-radius)</span><span class="mono" id="vRad">' + radVal + 'px</span></div><input type="range" id="rRad" min="0" max="40" value="' + radVal + '"></div>',
+      '  <div><div class="row"><span>字号 (font-size)</span><span class="mono" id="vFs">' + fsVal + 'px</span></div><input type="range" id="rFs" min="10" max="48" value="' + fsVal + '"></div>',
+      '  <div><div class="row"><span>透明度 (opacity)</span><span class="mono" id="vOp">' + opVal + '%</span></div><input type="range" id="rOp" min="10" max="100" value="' + opVal + '"></div>',
+      '  <div><div class="row"><span>毛玻璃模糊 (blur)</span><span class="mono" id="vBlur">' + blurVal + 'px</span></div><input type="range" id="rBlur" min="0" max="40" value="' + blurVal + '"></div>',
+      '  <div class="grid2" style="padding-top:4px;">',
+      '    <label class="row"><span>文字色</span><input type="color" id="cFg" value="' + fgHex + '"></label>',
+      '    <label class="row"><span>背景色</span><input type="color" id="cBg" value="' + bgHex + '"></label>',
+      '  </div>',
+      '</div>'
+    ].join("");
+
+    shadow.querySelector("#eParent").onclick = function () {
+      if (el.parentElement && isSelectable(el.parentElement)) {
+        state.selectedEl = el.parentElement;
+        renderAll();
+      } else showToast("已到最顶层可调节点");
+    };
+    shadow.querySelector("#eChild").onclick = function () {
+      var ch = el.firstElementChild;
+      if (ch && isSelectable(ch)) {
+        state.selectedEl = ch;
+        renderAll();
+      } else showToast("该元素没有可选的子元素");
+    };
+    shadow.querySelector("#eEditText").onclick = function () { startInlineTextEdit(el); };
+    shadow.querySelector("#eDelete").onclick = function () { deleteElement(el); };
+    shadow.querySelector("#eMovePrev").onclick = function () { reorderElement(el, -1); };
+    shadow.querySelector("#eMoveNext").onclick = function () { reorderElement(el, 1); };
+
+    function bindRange(id, labelId, prop, fmt) {
+      var input = shadow.querySelector("#" + id);
+      var lbl = shadow.querySelector("#" + labelId);
+      if (!input) return;
+      input.oninput = function () {
+        var valStr = fmt(input.value);
+        lbl.textContent = valStr;
+        applyStyleProp(el, prop, valStr, false);
+      };
+      input.onchange = function () {
+        applyStyleProp(el, prop, fmt(input.value), true);
+      };
+    }
+
+    bindRange("rW", "vW", "width", function (v) { return v + "px"; });
+    bindRange("rH", "vH", "height", function (v) { return v + "px"; });
+    bindRange("rPad", "vPad", "padding", function (v) { return v + "px"; });
+    bindRange("rMar", "vMar", "margin", function (v) { return v + "px"; });
+    bindRange("rGap", "vGap", "gap", function (v) { return v + "px"; });
+    bindRange("rRad", "vRad", "border-radius", function (v) { return v + "px"; });
+    bindRange("rFs", "vFs", "font-size", function (v) { return v + "px"; });
+    bindRange("rOp", "vOp", "opacity", function (v) { return (Number(v) / 100).toFixed(2); });
+    bindRange("rBlur", "vBlur", "backdrop-filter", function (v) { return "blur(" + v + "px)"; });
+
+    shadow.querySelector("#cFg").oninput = function (e) { applyStyleProp(el, "color", e.target.value, true); };
+    shadow.querySelector("#cBg").oninput = function (e) { applyStyleProp(el, "background-color", e.target.value, true); };
+  }
+
+  function renderThemeTab(filterText) {
+    if (!ui.pTheme) return;
+    if (state.cssVars.size === 0) scanCssVariables();
+    var q = String(filterText || "").trim().toLowerCase();
+    var vars = [];
+    state.cssVars.forEach(function (info) {
+      if (!q || info.name.toLowerCase().indexOf(q) >= 0 || info.value.toLowerCase().indexOf(q) >= 0) {
+        vars.push(info);
+      }
+    });
+
+    var listHtml = vars.slice(0, 60).map(function (v) {
+      var curVal = state.cssVarEdits.has(v.name) ? state.cssVarEdits.get(v.name).next : v.value;
+      var ctrl = "";
+      if (v.type === "color") {
+        var hex = rgbToHex(curVal) || "#22d3ee";
+        ctrl = '<div style="display:flex;align-items:center;gap:6px;"><input type="color" data-var-color="' + escHtml(v.name) + '" value="' + hex + '"><input type="text" data-var-text="' + escHtml(v.name) + '" value="' + escHtml(curVal) + '" style="width:94px;"></div>';
+      } else if (v.type === "px") {
+        var px = parsePx(curVal, 10);
+        ctrl = '<div style="display:flex;align-items:center;gap:6px;"><input type="range" min="0" max="80" value="' + px + '" data-var-px="' + escHtml(v.name) + '" style="width:92px;"><span class="mono" style="min-width:38px;text-align:right;">' + escHtml(curVal) + '</span></div>';
+      } else {
+        ctrl = '<input type="text" data-var-text="' + escHtml(v.name) + '" value="' + escHtml(curVal) + '" style="width:130px;">';
+      }
+      return '<div class="row" style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.05);"><span class="mono" style="color:#cbd5e1;">' + escHtml(v.name) + '</span>' + ctrl + '</div>';
+    }).join("");
+
+    ui.pTheme.innerHTML = [
+      '<div class="card">',
+      '  <div class="row"><strong style="color:#f8fafc;">自动识别主题 CSS 变量</strong><span class="badge">' + state.cssVars.size + ' 个</span></div>',
+      '  <div style="display:flex;gap:6px;"><input type="text" id="varSearch" placeholder="过滤变量名，如 neon / bg / radius…" value="' + escHtml(filterText || "") + '"><button type="button" class="btn" id="rescanVars">重扫</button></div>',
+      '  <div>' + (listHtml || '<div class="label" style="padding:8px 0;">未检测到匹配的 :root CSS 变量（仍可在「元素」页直接调任何样式）。</div>') + '</div>',
+      '</div>'
+    ].join("");
+
+    shadow.querySelector("#rescanVars").onclick = function () {
+      scanCssVariables();
+      renderThemeTab(shadow.querySelector("#varSearch").value);
+      showToast("已重新扫描页面 CSS 变量");
+    };
+    var searchEl = shadow.querySelector("#varSearch");
+    searchEl.oninput = function () {
+      var val = searchEl.value;
+      renderThemeTab(val);
+      var newSearch = shadow.querySelector("#varSearch");
+      if (newSearch) {
+        newSearch.focus();
+        newSearch.setSelectionRange(val.length, val.length);
+      }
+    };
+    ui.pTheme.querySelectorAll("[data-var-color]").forEach(function (inp) {
+      inp.oninput = function () {
+        var name = inp.getAttribute("data-var-color");
+        setCssVar(name, inp.value, true);
+        var txt = ui.pTheme.querySelector('[data-var-text="' + name + '"]');
+        if (txt) txt.value = inp.value;
+      };
+    });
+    ui.pTheme.querySelectorAll("[data-var-px]").forEach(function (inp) {
+      inp.oninput = function () {
+        var name = inp.getAttribute("data-var-px");
+        var v = inp.value + "px";
+        setCssVar(name, v, true);
+        if (inp.nextElementSibling) inp.nextElementSibling.textContent = v;
+      };
+    });
+    ui.pTheme.querySelectorAll("[data-var-text]").forEach(function (inp) {
+      inp.onchange = function () {
+        setCssVar(inp.getAttribute("data-var-text"), inp.value, true);
+      };
+    });
+  }
+
+  function renderTrashTab() {
+    if (!ui.pTrash) return;
+    var delHtml = "";
+    state.deletedNodes.forEach(function (info, el) {
+      delHtml += '<div class="row" style="padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);">' +
+        '<div style="min-width:0;flex:1;"><div class="mono" style="color:#f8fafc;">' + escHtml(info.label) + '</div><div class="label mono">' + escHtml(info.selector) + '</div></div>' +
+        '<button type="button" class="btn primary" data-restore-idx>恢复</button>' +
+      '</div>';
+    });
+
+    ui.pTrash.innerHTML = [
+      '<div class="card">',
+      '  <div class="row"><strong style="color:#f8fafc;">已删除 / 隐藏模块</strong><button type="button" class="btn danger" id="btnResetAll">全部重置</button></div>',
+      delHtml || '<div class="label">暂无隐藏模块。在页面上选定元素点「删除 / 隐藏」即可收入此处。</div>',
+      '</div>'
+    ].join("");
+
+    var idx = 0;
+    var restoredList = Array.from(state.deletedNodes.keys());
+    ui.pTrash.querySelectorAll("[data-restore-idx]").forEach(function (btn) {
+      var targetEl = restoredList[idx++];
+      btn.onclick = function () { restoreElement(targetEl); };
+    });
+    shadow.querySelector("#btnResetAll").onclick = resetAll;
+  }
+
+  function refreshExportTab() {
+    updateButtons();
+    if (!ui.pExport) return;
+    var text = exportPatch();
+    var ta = ui.pExport.querySelector("#exportText");
+    if (ta) {
+      ta.value = text;
+      return;
+    }
+
+    ui.pExport.innerHTML = [
+      '<div class="card">',
+      '  <div class="row"><strong style="color:#f8fafc;">AI 精准改码单 (Markdown Diff)</strong><span class="badge">' + countTotalChanges() + ' 项</span></div>',
+      '  <div class="label">仅包含实际修改的节点、文案、样式与 CSS 变量，复制发给 AI 即可精准改码。</div>',
+      '  <textarea id="exportText" rows="13" readonly>' + escHtml(text) + '</textarea>',
+      '  <div class="grid2">',
+      '    <button type="button" class="btn primary" id="btnCopyPatch">复制给 AI</button>',
+      '    <button type="button" class="btn" id="btnDownloadPatch">下载 .md</button>',
+      '  </div>',
+      '</div>'
+    ].join("");
+
+    shadow.querySelector("#btnCopyPatch").onclick = function () {
+      var content = exportPatch();
+      if (global.navigator && global.navigator.clipboard && global.navigator.clipboard.writeText) {
+        global.navigator.clipboard.writeText(content).then(function () {
+          showToast("已复制 AI 改码单到剪贴板");
+        }, fallback);
+      } else fallback();
+      function fallback() {
+        var area = shadow.querySelector("#exportText");
+        if (area) {
+          area.select();
+          try { doc.execCommand("copy"); showToast("已复制 AI 改码单"); } catch (_) { showToast("请手动全选复制"); }
+        }
+      }
+    };
+
+    shadow.querySelector("#btnDownloadPatch").onclick = function () {
+      try {
+        var blob = new global.Blob([exportPatch()], { type: "text/markdown;charset=utf-8" });
+        var url = global.URL.createObjectURL(blob);
+        var a = doc.createElement("a");
+        a.href = url;
+        a.download = "ui-patch.md";
+        a.click();
+        setTimeout(function () { global.URL.revokeObjectURL(url); }, 1000);
+        showToast("已导出 ui-patch.md");
+      } catch (_) {
+        showToast("当前环境不支持直接下载，请点「复制给 AI」");
+      }
+    };
+  }
+
+  function renderAll() {
+    updateButtons();
+    renderElementTab();
+    renderThemeTab(shadow && shadow.querySelector("#varSearch") ? shadow.querySelector("#varSearch").value : "");
+    renderTrashTab();
+    refreshExportTab();
+    scheduleOverlay();
+  }
+
+  function switchTab(tab) {
+    state.activeTab = tab;
+    shadow.querySelectorAll(".tab").forEach(function (t) {
+      t.classList.toggle("active", t.getAttribute("data-tab") === tab);
+    });
+    ui.pElement.classList.toggle("hidden", tab !== "element");
+    ui.pTheme.classList.toggle("hidden", tab !== "theme");
+    ui.pTrash.classList.toggle("hidden", tab !== "trash");
+    ui.pExport.classList.toggle("hidden", tab !== "export");
+    if (tab === "theme") renderThemeTab("");
+    if (tab === "trash") renderTrashTab();
+    if (tab === "export") refreshExportTab();
+  }
+
+  /* ------------------------------------------------------------------ Events */
+  function wirePanelEvents() {
+    ui.pill.onclick = open;
+    ui.tClose.onclick = close;
+    ui.tUndo.onclick = undo;
+    ui.tPick.onclick = function () {
+      state.picking = !state.picking;
+      if (!state.picking) state.hoveredEl = null;
+      updateButtons();
+      scheduleOverlay();
+    };
+
+    shadow.querySelectorAll(".tab").forEach(function (t) {
+      t.onclick = function () { switchTab(t.getAttribute("data-tab")); };
+    });
+
+    // Panel dragging
+    ui.hd.addEventListener("mousedown", function (e) {
+      if (e.target.closest("button")) return;
+      var rect = ui.panel.getBoundingClientRect();
+      var startX = e.clientX;
+      var startY = e.clientY;
+      var origLeft = rect.left;
+      var origTop = rect.top;
+      function onMove(ev) {
+        var nx = Math.max(8, Math.min(global.innerWidth - rect.width - 8, origLeft + ev.clientX - startX));
+        var ny = Math.max(8, Math.min(global.innerHeight - 60, origTop + ev.clientY - startY));
+        ui.panel.style.left = nx + "px";
+        ui.panel.style.top = ny + "px";
+        ui.panel.style.right = "auto";
+      }
+      function onUp() {
+        doc.removeEventListener("mousemove", onMove, true);
+        doc.removeEventListener("mouseup", onUp, true);
+      }
+      doc.addEventListener("mousemove", onMove, true);
+      doc.addEventListener("mouseup", onUp, true);
+    });
+
+    // Drag-to-resize selected element
+    ui.resizeHandle.addEventListener("mousedown", function (e) {
+      var el = state.selectedEl;
+      if (!el) return;
+      e.preventDefault();
+      e.stopPropagation();
+      var startX = e.clientX;
+      var startY = e.clientY;
+      var rect = el.getBoundingClientRect();
+      var startW = rect.width;
+      var startH = rect.height;
+      function onMove(ev) {
+        var nw = Math.max(20, Math.round(startW + ev.clientX - startX));
+        var nh = Math.max(16, Math.round(startH + ev.clientY - startY));
+        applyStyleProp(el, "width", nw + "px", false);
+        applyStyleProp(el, "height", nh + "px", false);
+      }
+      function onUp(ev) {
+        doc.removeEventListener("mousemove", onMove, true);
+        doc.removeEventListener("mouseup", onUp, true);
+        var nw = Math.max(20, Math.round(startW + ev.clientX - startX));
+        var nh = Math.max(16, Math.round(startH + ev.clientY - startY));
+        applyStyleProp(el, "width", nw + "px", true);
+        applyStyleProp(el, "height", nh + "px", true);
+        renderElementTab();
+      }
+      doc.addEventListener("mousemove", onMove, true);
+      doc.addEventListener("mouseup", onUp, true);
+    });
+  }
+
+  function wirePageEvents() {
+    doc.addEventListener("mousemove", function (e) {
+      if (!state.open || !state.picking || state.editingEl) return;
+      var target = e.target;
+      if (isHostNode(target)) {
+        if (state.hoveredEl) { state.hoveredEl = null; scheduleOverlay(); }
+        return;
+      }
+      if (isSelectable(target) && target !== state.hoveredEl) {
+        state.hoveredEl = target;
+        scheduleOverlay();
+      }
+    }, true);
+
+    doc.addEventListener("click", function (e) {
+      if (!state.open || !state.picking) return;
+      if (isHostNode(e.target)) return;
+      if (state.editingEl) {
+        if (e.target === state.editingEl || state.editingEl.contains(e.target)) return;
+        commitInlineTextEdit(false);
+      }
+      if (!isSelectable(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      state.selectedEl = e.target;
+      switchTab("element");
+      renderAll();
+    }, true);
+
+    doc.addEventListener("dblclick", function (e) {
+      if (!state.open || !state.picking) return;
+      if (isHostNode(e.target)) return;
+      if (!isSelectable(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      state.selectedEl = e.target;
+      startInlineTextEdit(e.target);
+    }, true);
+
+    doc.addEventListener("keydown", function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key).toLowerCase() === "u") {
+        e.preventDefault();
+        toggle();
+        return;
+      }
+      if (!state.open) return;
+      if (state.editingEl) {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          commitInlineTextEdit(false);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          commitInlineTextEdit(true);
+        }
+        return;
+      }
+      if (e.key === "Escape") {
+        if (state.picking) {
+          state.picking = false;
+          state.hoveredEl = null;
+          updateButtons();
+          scheduleOverlay();
+        } else {
+          close();
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && String(e.key).toLowerCase() === "z") {
+        var ae = doc.activeElement;
+        var inField = ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable);
+        if (!inField) {
+          e.preventDefault();
+          undo();
+        }
+      }
+    }, true);
+
+    global.addEventListener("scroll", scheduleOverlay, true);
+    global.addEventListener("resize", scheduleOverlay, true);
+  }
+
+  /* ------------------------------------------------------------------ Public API */
+  function open() {
+    if (!hostEl) buildShadowUi();
+    state.open = true;
+    scanCssVariables();
+    ui.panel.classList.remove("hidden");
+    ui.pill.classList.add("hidden");
+    renderAll();
+  }
+
+  function close() {
+    if (state.editingEl) commitInlineTextEdit(false);
+    state.open = false;
+    state.hoveredEl = null;
+    if (ui.panel) ui.panel.classList.add("hidden");
+    if (ui.pill) ui.pill.classList.remove("hidden");
+    scheduleOverlay();
+  }
+
+  function toggle() {
+    if (state.open) close();
+    else open();
+    return state.open;
+  }
+
+  function destroy() {
+    if (state.editingEl) commitInlineTextEdit(true);
+    resetAll();
+    if (hostEl && hostEl.parentNode) hostEl.parentNode.removeChild(hostEl);
+    hostEl = null;
+    shadow = null;
+    ui = {};
+    delete global.__AI_UI_TUNER__;
+  }
+
+  global.__AI_UI_TUNER__ = {
+    version: VERSION,
+    open: open,
+    close: close,
+    toggle: toggle,
+    isOpen: function () { return !!state.open; },
+    exportPatch: exportPatch,
+    resetAll: resetAll,
+    undo: undo,
+    destroy: destroy,
+    _state: state
+  };
+
+  function boot() {
+    buildShadowUi();
+    wirePageEvents();
+    if (global.__AI_UI_TUNER_AUTO_OPEN__) open();
+  }
+
+  if (doc.readyState === "loading") {
+    doc.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})(typeof window !== "undefined" ? window : globalThis);
