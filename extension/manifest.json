@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI UI Tuner",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "通用前端 UI 悬浮调参工作台：任意网页点选改字、拖拽尺寸、删隐调序、扫 CSS 变量并导出 AI 精准改码单。",
   "permissions": ["activeTab", "scripting"],
   "icons": {

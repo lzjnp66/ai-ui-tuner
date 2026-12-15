@@ -1,5 +1,5 @@
 /*!
- * AI UI Tuner v1.0.0
+ * AI UI Tuner v1.0.1
  * Universal zero-dependency Shadow DOM UI adjustment workbench for AI-generated frontends.
  * Shortcut: Ctrl+Shift+U (toggle) | Esc (cancel pick/edit) | Ctrl+Z (undo)
  */
@@ -15,7 +15,7 @@
   }
 
   var HOST_ID = "ai-ui-tuner-host";
-  var VERSION = "1.0.0";
+  var VERSION = "1.0.1";
 
   var state = {
     open: false,
@@ -51,6 +51,18 @@
       if (cur === hostEl) return true;
       if (cur.dataset && cur.dataset.aiUiTuner === "true") return true;
       cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  function isHostEvent(e) {
+    if (!e) return false;
+    if (isHostNode(e.target)) return true;
+    if (typeof e.composedPath === "function") {
+      try {
+        var path = e.composedPath();
+        if (path && path.indexOf(hostEl) >= 0) return true;
+      } catch (_) {}
     }
     return false;
   }
@@ -664,7 +676,7 @@
       '  <div class="hd">',
       '    <div class="hd-title"><span class="pill-dot"></span><span>AI UI 调参工作台</span></div>',
       '    <div class="hd-ops">',
-      '      <button type="button" class="btn active" id="tPick">点选</button>',
+      '      <button type="button" class="btn active" id="tPick">🎯 点选元素: 开</button>',
       '      <button type="button" class="btn" id="tUndo" disabled>撤销</button>',
       '      <button type="button" class="btn" id="tClose" title="收起 (Ctrl+Shift+U)">×</button>',
       '    </div>',
@@ -767,6 +779,7 @@
   function updateButtons() {
     if (!ui.tPick) return;
     ui.tPick.classList.toggle("active", state.picking);
+    ui.tPick.textContent = state.picking ? "🎯 点选元素: 开" : "👆 正常操作";
     ui.tUndo.disabled = state.undoStack.length === 0;
     ui.bTrash.textContent = String(state.deletedNodes.size);
     ui.bDiff.textContent = String(countTotalChanges());
@@ -779,7 +792,7 @@
       ui.pElement.innerHTML = [
         '<div class="card">',
         '  <div style="font-weight:600;color:#f8fafc;">未选中页面元素</div>',
-        '  <div class="label" style="line-height:1.55;">开启顶部「点选」后，在页面上单击任意区块即可选中；双击文字可直接原地编辑。</div>',
+        '  <div class="label" style="line-height:1.55;">当前为点选模式（单击选元素/双击改字）；要点击页面内导航按钮请点顶部「正常操作」或按住 Alt 点击。</div>',
         '</div>'
       ].join("");
       return;
@@ -806,6 +819,7 @@
       '  <div class="row"><strong style="color:#f8fafc;">选中节点</strong><span class="badge">' + escHtml(getShortLabel(el)) + '</span></div>',
       '  <div class="mono label">' + escHtml(sel) + '</div>',
       fw ? ('  <div class="label">组件：<span class="mono" style="color:#38bdf8;">' + escHtml(fw.component + (fw.source ? " (" + fw.source + ")" : "")) + '</span></div>') : "",
+      '  <div class="label" style="line-height:1.45;">当前为点选模式（单击选元素/双击改字）；要点击页面内导航按钮请点顶部「正常操作」或按住 Alt 点击。</div>',
       '  <div class="grid2">',
       '    <button type="button" class="btn" id="eParent">选父级 ↑</button>',
       '    <button type="button" class="btn" id="eChild">选子级 ↓</button>',
@@ -982,6 +996,8 @@
     if (!ui.pExport) return;
     var text = exportPatch();
     var ta = ui.pExport.querySelector("#exportText");
+    var badge = ui.pExport.querySelector(".badge");
+    if (badge) badge.textContent = countTotalChanges() + " 项";
     if (ta) {
       ta.value = text;
       return;
@@ -1127,11 +1143,11 @@
   function wirePageEvents() {
     doc.addEventListener("mousemove", function (e) {
       if (!state.open || !state.picking || state.editingEl) return;
-      var target = e.target;
-      if (isHostNode(target)) {
+      if (isHostEvent(e)) {
         if (state.hoveredEl) { state.hoveredEl = null; scheduleOverlay(); }
         return;
       }
+      var target = e.target;
       if (isSelectable(target) && target !== state.hoveredEl) {
         state.hoveredEl = target;
         scheduleOverlay();
@@ -1140,7 +1156,8 @@
 
     doc.addEventListener("click", function (e) {
       if (!state.open || !state.picking) return;
-      if (isHostNode(e.target)) return;
+      if (isHostEvent(e)) return;
+      if (e.altKey) return;
       if (state.editingEl) {
         if (e.target === state.editingEl || state.editingEl.contains(e.target)) return;
         commitInlineTextEdit(false);
@@ -1155,7 +1172,8 @@
 
     doc.addEventListener("dblclick", function (e) {
       if (!state.open || !state.picking) return;
-      if (isHostNode(e.target)) return;
+      if (isHostEvent(e)) return;
+      if (e.altKey) return;
       if (!isSelectable(e.target)) return;
       e.preventDefault();
       e.stopPropagation();

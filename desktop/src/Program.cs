@@ -16,10 +16,36 @@ namespace AiUiTuner
                 return RunSelfTest();
             }
 
+            if (args != null && args.Length > 0 && args[0] == "--smoke-webview")
+            {
+                string target = args.Length > 1 ? args[1] : null;
+                return RunWebViewSmoke(target);
+            }
+
             string initialTarget = (args != null && args.Length > 0) ? args[0] : null;
             Application app = new Application();
             app.Run(new MainWindow(initialTarget));
             return 0;
+        }
+
+        private static int RunWebViewSmoke(string target)
+        {
+            bool smokeOk = false;
+            string smokeMsg = "Did not complete";
+            Application app = new Application();
+            MainWindow win = new MainWindow(target, delegate(bool ok, string msg)
+            {
+                smokeOk = ok;
+                smokeMsg = msg;
+            });
+            app.Run(win);
+            if (smokeOk)
+            {
+                Console.WriteLine("WEBVIEW_SMOKE_OK " + smokeMsg);
+                return 0;
+            }
+            Console.Error.WriteLine("WEBVIEW_SMOKE_FAIL " + smokeMsg);
+            return 1;
         }
 
         private static int RunSelfTest()
@@ -37,6 +63,13 @@ namespace AiUiTuner
                 return 1;
             }
 
+            string udf = MainWindow.ResolveUserDataFolder();
+            if (string.IsNullOrEmpty(udf) || !Directory.Exists(udf))
+            {
+                Console.Error.WriteLine("SELF_TEST_FAIL: ResolveUserDataFolder failed");
+                return 8;
+            }
+
             DetectedProject demoProj = ProjectDetector.Detect(demoDir);
             if (demoProj.Mode != ProjectMode.StaticDir)
             {
@@ -50,6 +83,17 @@ namespace AiUiTuner
             {
                 Console.Error.WriteLine("SELF_TEST_FAIL: expected HtmlFile for demo/index.html");
                 return 3;
+            }
+
+            string loomRepo = @"e:\workspace\penguin-wall2";
+            if (Directory.Exists(loomRepo))
+            {
+                DetectedProject loomProj = ProjectDetector.Detect(loomRepo);
+                if (loomProj.Mode != ProjectMode.StaticDir || !loomProj.RootDir.EndsWith("ui", StringComparison.OrdinalIgnoreCase))
+                {
+                    Console.Error.WriteLine("SELF_TEST_FAIL: expected StaticDir->ui for penguin-wall2, got " + loomProj.Mode + " " + loomProj.RootDir);
+                    return 9;
+                }
             }
 
             using (StaticServer server = new StaticServer(demoDir))

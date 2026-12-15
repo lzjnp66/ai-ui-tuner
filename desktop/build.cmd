@@ -39,3 +39,13 @@ if not exist "%DESKTOP%bin\demo" mkdir "%DESKTOP%bin\demo"
 xcopy /y /q /e "%ROOT%\demo\*" "%DESKTOP%bin\demo\" >nul
 
 echo BUILD OK -^> %DESKTOP%bin\AI-UI-Tuner.exe
+
+if defined AI_UI_TUNER_DEPLOY (
+  if not exist "%AI_UI_TUNER_DEPLOY%" mkdir "%AI_UI_TUNER_DEPLOY%"
+  xcopy /y /q /e "%DESKTOP%bin\*" "%AI_UI_TUNER_DEPLOY%\" >nul
+  if errorlevel 1 (
+    echo DEPLOY FAILED -^> %AI_UI_TUNER_DEPLOY%
+    exit /b 1
+  )
+  echo DEPLOYED -^> %AI_UI_TUNER_DEPLOY%\AI-UI-Tuner.exe
+)

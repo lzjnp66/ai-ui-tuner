@@ -1,11 +1,13 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using WinForms = System.Windows.Forms;
@@ -26,18 +28,40 @@ namespace AiUiTuner
         private string _tunerScript;
         private string _currentProjectDir;
         private string _initialTarget;
+        private string _pendingUrl;
         private bool _webReady;
         private bool _backdropOn;
+        private string _initError;
 
-        public MainWindow(string initialTarget)
+        private readonly Action<bool, string> _smokeCallback;
+        private bool _smokeDone;
+
+        public MainWindow(string initialTarget) : this(initialTarget, null)
+        {
+        }
+
+        public MainWindow(string initialTarget, Action<bool, string> smokeCallback)
         {
             _initialTarget = initialTarget;
+            _smokeCallback = smokeCallback;
             Title = "AI UI Tuner — 通用前端 UI 调参工作台";
-            Width = 1380;
-            Height = 860;
             MinWidth = 960;
             MinHeight = 620;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+            Rect area = SystemParameters.WorkArea;
+            Width = Math.Min(1340, Math.Max(MinWidth, area.Width - 20));
+            Height = Math.Min(820, Math.Max(MinHeight, area.Height - 20));
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = area.Left + (area.Width - Width) / 2;
+            Top = area.Top + (area.Height - Height) / 2;
+
+            if (_smokeCallback != null)
+            {
+                ShowInTaskbar = false;
+                Left = -32000;
+                Top = -32000;
+            }
+
             Background = new SolidColorBrush(Color.FromRgb(11, 15, 23));
             Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240));
             AllowDrop = true;
@@ -62,6 +86,7 @@ namespace AiUiTuner
             WrapPanel toolbar = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
             Button btnOpenFolder = MakeButton("📂 导入项目", true);
+            btnOpenFolder.ToolTip = "选择前端项目文件夹（支持 E:\\loom、penguin-wall2\\ui、dist 或 React/Vue 工程）";
             btnOpenFolder.Click += delegate { PickFolder(); };
             toolbar.Children.Add(btnOpenFolder);
 
@@ -75,7 +100,7 @@ namespace AiUiTuner
 
             _urlBox = new TextBox
             {
-                Width = 270,
+                Width = 260,
                 Height = 28,
                 Margin = new Thickness(6, 2, 4, 2),
                 Padding = new Thickness(8, 4, 8, 4),
@@ -95,7 +120,6 @@ namespace AiUiTuner
             btnGo.Click += delegate { NavigateUrl(_urlBox.Text); };
             toolbar.Children.Add(btnGo);
 
-            // Viewport presets
             toolbar.Children.Add(MakeSeparator());
             Button vpFull = MakeButton("自适应", false);
             vpFull.Click += delegate { SetViewportWidth(double.NaN); };
@@ -110,7 +134,6 @@ namespace AiUiTuner
             toolbar.Children.Add(vp1280);
             toolbar.Children.Add(vp390);
 
-            // Transparent UI backdrop toggle
             _backdropCheck = new CheckBox
             {
                 Content = "底图模拟",
@@ -160,6 +183,7 @@ namespace AiUiTuner
 
             _web = new WebView2();
             _web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, 11, 15, 23);
+            DisableWebExternalDrop(_web);
             _stageHost.Child = _web;
             stageWrap.Children.Add(_stageHost);
             Grid.SetRow(stageWrap, 1);
@@ -175,7 +199,7 @@ namespace AiUiTuner
             };
             _statusText = new TextBlock
             {
-                Text = "就绪：支持直接拖入项目文件夹 / HTML 文件，或输入 localhost URL",
+                Text = "正在初始化内置浏览器内核…",
                 FontSize = 12,
                 Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184))
             };
@@ -185,6 +209,49 @@ namespace AiUiTuner
 
             Content = root;
             Loaded += delegate { InitWebViewAsync(); };
+        }
+
+        internal static string ResolveUserDataFolder()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string[] candidates = new string[]
+            {
+                Path.Combine(baseDir, "webview2-data"),
+                Path.Combine(localApp, "Temp", "Low", "AI-UI-Tuner-WebView2"),
+                Path.Combine(Path.GetTempPath(), "AI-UI-Tuner-WebView2")
+            };
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                string dir = candidates[i];
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                    string probe = Path.Combine(dir, ".write-probe");
+                    File.WriteAllText(probe, "ok", Encoding.ASCII);
+                    File.Delete(probe);
+                    return dir;
+                }
+                catch
+                {
+                }
+            }
+            return Path.Combine(Path.GetTempPath(), "AI-UI-Tuner-WebView2");
+        }
+
+        private static void DisableWebExternalDrop(WebView2 web)
+        {
+            try
+            {
+                PropertyInfo prop = typeof(WebView2).GetProperty("AllowExternalDrop", BindingFlags.Public | BindingFlags.Instance);
+                if (prop != null && prop.CanWrite)
+                {
+                    prop.SetValue(web, false, null);
+                }
+            }
+            catch
+            {
+            }
         }
 
         private static Button MakeButton(string text, bool accent)
@@ -246,25 +313,54 @@ namespace AiUiTuner
             return "";
         }
 
+        private static string BuildBootstrapScript(string tunerScript)
+        {
+            // Mask window.chrome.webview so WebView2-hosted apps (e.g. Loom / penguin-wall2)
+            // enter standalone preview/mock mode instead of waiting forever for a C# backend host.
+            string shim =
+                "(function(){\n" +
+                "  try{\n" +
+                "    if(window.chrome && window.chrome.webview){\n" +
+                "      try{ Object.defineProperty(window.chrome,'webview',{value:undefined,configurable:true}); }catch(_){}\n" +
+                "      if(window.chrome && window.chrome.webview){\n" +
+                "        var cloned={};\n" +
+                "        var ks=Object.keys(window.chrome);\n" +
+                "        for(var i=0;i<ks.length;i++){ if(ks[i]!=='webview') cloned[ks[i]]=window.chrome[ks[i]]; }\n" +
+                "        try{ Object.defineProperty(window,'chrome',{value:cloned,configurable:true}); }catch(_){ try{ window.chrome=cloned; }catch(__){} }\n" +
+                "      }\n" +
+                "    }\n" +
+                "  }catch(_){}\n" +
+                "})();\n" +
+                "window.__AI_UI_TUNER_AUTO_OPEN__ = true;\n";
+            return shim + (tunerScript ?? "");
+        }
+
         private async void InitWebViewAsync()
         {
             try
             {
-                string udf = Path.Combine(Path.GetTempPath(), "AI-UI-Tuner-WebView2");
+                string udf = ResolveUserDataFolder();
                 CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, udf, null);
                 await _web.EnsureCoreWebView2Async(env);
 
                 string script = LoadTunerScript();
                 if (!string.IsNullOrEmpty(script))
                 {
-                    string bootstrap = "window.__AI_UI_TUNER_AUTO_OPEN__ = true;\n" + script;
-                    await _web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(bootstrap);
+                    await _web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(BuildBootstrapScript(script));
                 }
 
                 _web.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
                 _webReady = true;
+                _initError = null;
+                SetStatus("就绪：支持直接拖入项目文件夹 / HTML 文件（如 E:\\loom），或输入 localhost URL");
 
-                if (!string.IsNullOrEmpty(_initialTarget))
+                if (!string.IsNullOrEmpty(_pendingUrl))
+                {
+                    string targetUrl = _pendingUrl;
+                    _pendingUrl = null;
+                    NavigateUrl(targetUrl);
+                }
+                else if (!string.IsNullOrEmpty(_initialTarget))
                 {
                     if (_initialTarget.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                         _initialTarget.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
@@ -283,7 +379,9 @@ namespace AiUiTuner
             }
             catch (Exception ex)
             {
-                SetStatus("WebView2 初始化失败（请确认已安装 Edge WebView2 Runtime）：" + ex.Message);
+                _initError = ex.Message;
+                SetStatus("WebView2 初始化失败：" + ex.Message);
+                FinishSmoke(false, "WebView2 init failed: " + ex.Message);
             }
         }
 
@@ -303,14 +401,87 @@ namespace AiUiTuner
                     string script = LoadTunerScript();
                     if (!string.IsNullOrEmpty(script))
                     {
-                        await _web.CoreWebView2.ExecuteScriptAsync("window.__AI_UI_TUNER_AUTO_OPEN__ = true;\n" + script);
+                        await _web.CoreWebView2.ExecuteScriptAsync(BuildBootstrapScript(script));
                     }
                 }
                 if (_backdropOn) ApplyBackdropSimulation();
+                if (_smokeCallback != null && !_smokeDone)
+                {
+                    StartSmokePoll();
+                }
             }
-            catch
+            catch (Exception ex)
             {
+                FinishSmoke(false, "NavigationCompleted error: " + ex.Message);
             }
+        }
+
+        private void StartSmokePoll()
+        {
+            int ticks = 0;
+            DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            timer.Tick += async delegate
+            {
+                ticks++;
+                if (_smokeDone)
+                {
+                    timer.Stop();
+                    return;
+                }
+                try
+                {
+                    string resJson = await _web.CoreWebView2.ExecuteScriptAsync(
+                        "(function(){return JSON.stringify({tuner:typeof window.__AI_UI_TUNER__,open:!!(window.__AI_UI_TUNER__&&window.__AI_UI_TUNER__.isOpen()),title:document.title,cards:document.querySelectorAll('.card').length,hasWebview:!!(window.chrome&&window.chrome.webview)});})()");
+                    JavaScriptSerializer ser = new JavaScriptSerializer();
+                    string inner = ser.Deserialize<string>(resJson);
+                    System.Collections.Generic.Dictionary<string, object> info =
+                        ser.Deserialize<System.Collections.Generic.Dictionary<string, object>>(inner);
+
+                    string tunerType = Convert.ToString(info["tuner"]);
+                    int cards = Convert.ToInt32(info["cards"]);
+                    bool hasWebview = Convert.ToBoolean(info["hasWebview"]);
+                    string title = Convert.ToString(info["title"]);
+
+                    if ((tunerType == "object" && cards > 0 && !hasWebview) || ticks >= 24)
+                    {
+                        timer.Stop();
+                        string summary = string.Format("tuner={0} cards={1} hasWebview={2} title={3}", tunerType, cards, hasWebview, title);
+                        bool ok = tunerType == "object" && cards > 0 && !hasWebview;
+                        FinishSmoke(ok, summary);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (ticks >= 24)
+                    {
+                        timer.Stop();
+                        FinishSmoke(false, "Smoke poll exception: " + ex.Message);
+                    }
+                }
+            };
+            timer.Start();
+        }
+
+        private void FinishSmoke(bool ok, string msg)
+        {
+            if (_smokeCallback == null || _smokeDone) return;
+            _smokeDone = true;
+            _smokeCallback(ok, msg);
+            Close();
+        }
+
+        private bool EnsureWebReady()
+        {
+            if (_webReady && _web.CoreWebView2 != null) return true;
+            if (!string.IsNullOrEmpty(_initError))
+            {
+                SetStatus("无法执行操作，WebView2 未初始化：" + _initError);
+            }
+            else
+            {
+                SetStatus("WebView2 正在初始化，请稍候 1 秒后再试…");
+            }
+            return false;
         }
 
         private void OpenBundledDemo()
@@ -325,7 +496,7 @@ namespace AiUiTuner
             {
                 ImportPath(demoDir);
             }
-            else if (_webReady && _web.CoreWebView2 != null)
+            else if (EnsureWebReady())
             {
                 _web.CoreWebView2.NavigateToString(
                     "<html><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0f17;color:#e2e8f0;font-family:sans-serif;'>" +
@@ -338,7 +509,7 @@ namespace AiUiTuner
         {
             using (WinForms.FolderBrowserDialog dlg = new WinForms.FolderBrowserDialog())
             {
-                dlg.Description = "选择前端项目文件夹（静态页面目录、dist、React/Vue/Vite 工程均可）";
+                dlg.Description = "选择前端项目文件夹（支持 E:\\loom、penguin-wall2\\ui、dist 或 React/Vue 工程）";
                 if (!string.IsNullOrEmpty(_currentProjectDir) && Directory.Exists(_currentProjectDir))
                 {
                     dlg.SelectedPath = _currentProjectDir;
@@ -386,7 +557,7 @@ namespace AiUiTuner
                     _staticServer.SetRoot(proj.RootDir);
                 }
                 string url = _staticServer.BaseUrl + proj.EntryPath;
-                SetStatus("已挂载本地静态项目：" + proj.RootDir + " -> " + url);
+                SetStatus("已挂载本地项目：" + proj.RootDir + " -> " + url + "（提示：点工作台顶部「正常操作」或按住 Alt 可点击页内导航）");
                 NavigateUrl(url);
                 return;
             }
@@ -454,10 +625,12 @@ namespace AiUiTuner
                 clean = "http://" + clean;
             }
             _urlBox.Text = clean;
-            if (_webReady && _web.CoreWebView2 != null)
+            if (!EnsureWebReady())
             {
-                _web.CoreWebView2.Navigate(clean);
+                _pendingUrl = clean;
+                return;
             }
+            _web.CoreWebView2.Navigate(clean);
         }
 
         private void SetViewportWidth(double width)
@@ -467,18 +640,20 @@ namespace AiUiTuner
                 _stageHost.Width = double.NaN;
                 _stageHost.HorizontalAlignment = HorizontalAlignment.Stretch;
                 _stageHost.BorderThickness = new Thickness(0);
+                SetStatus("视口：自适应窗口宽度");
             }
             else
             {
                 _stageHost.Width = width;
                 _stageHost.HorizontalAlignment = HorizontalAlignment.Center;
                 _stageHost.BorderThickness = new Thickness(1, 0, 1, 0);
+                SetStatus("视口已切换为 " + Math.Round(width) + "px");
             }
         }
 
         private async void ApplyBackdropSimulation()
         {
-            if (!_webReady || _web.CoreWebView2 == null) return;
+            if (!EnsureWebReady()) return;
             string js = _backdropOn
                 ? "(function(){var s=document.getElementById('ai-tuner-backdrop-sim');if(!s){s=document.createElement('style');s.id='ai-tuner-backdrop-sim';s.textContent='html,body{background:radial-gradient(60% 50% at 20% 20%,rgba(34,211,238,0.45),transparent 65%),radial-gradient(60% 55% at 82% 72%,rgba(99,102,241,0.48),transparent 68%),#07101f!important;}';document.head.appendChild(s);}})();"
                 : "(function(){var s=document.getElementById('ai-tuner-backdrop-sim');if(s)s.remove();})();";
@@ -487,17 +662,28 @@ namespace AiUiTuner
 
         private async void ToggleTuner()
         {
-            if (!_webReady || _web.CoreWebView2 == null) return;
+            if (!EnsureWebReady()) return;
             try
             {
-                await _web.CoreWebView2.ExecuteScriptAsync("window.__AI_UI_TUNER__ && window.__AI_UI_TUNER__.toggle();");
+                string res = await _web.CoreWebView2.ExecuteScriptAsync("window.__AI_UI_TUNER__ ? String(window.__AI_UI_TUNER__.toggle()) : 'missing'");
+                if (res == "\"missing\"")
+                {
+                    string script = LoadTunerScript();
+                    if (!string.IsNullOrEmpty(script))
+                    {
+                        await _web.CoreWebView2.ExecuteScriptAsync(BuildBootstrapScript(script));
+                    }
+                }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                SetStatus("切换调参台失败：" + ex.Message);
+            }
         }
 
         private async System.Threading.Tasks.Task<string> FetchExportPatchAsync()
         {
-            if (!_webReady || _web.CoreWebView2 == null) return "";
+            if (!EnsureWebReady()) return "";
             try
             {
                 string raw = await _web.CoreWebView2.ExecuteScriptAsync(

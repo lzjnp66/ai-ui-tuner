@@ -3,7 +3,7 @@ import os
 import zipfile
 
 
-VERSION = "v1.0.0"
+VERSION = "v1.0.1"
 
 
 def add_dir(zf: zipfile.ZipFile, src_dir: str, arc_prefix: str) -> int:
