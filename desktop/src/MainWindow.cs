@@ -42,6 +42,8 @@ namespace AiUiTuner
         private bool _spaFallback = true;
         private string _apiProxyPrefix = "/api";
         private string _apiProxyTarget = "";
+        private bool _isLiveMode;
+        private LiveHighlightOverlay _liveHighlight;
 
         private readonly Action<bool, string> _smokeCallback;
         private bool _smokeDone;
@@ -54,7 +56,7 @@ namespace AiUiTuner
         {
             _initialTarget = initialTarget;
             _smokeCallback = smokeCallback;
-            Title = "AI UI Tuner v1.1.0 — 通用前端 & 原生桌面 UI 调参工作台";
+            Title = "AI UI Tuner v1.2.0 — 通用前端 & 原生桌面 UI 调参工作台";
             MinWidth = 980;
             MinHeight = 640;
 
@@ -104,6 +106,11 @@ namespace AiUiTuner
             btnCaptureWin.ToolTip = "抓取任意 Windows 原生窗口（WPF 灵动岛、PyQt、Tkinter、Flutter 等）或剪贴板截图并提取 UIA 控件树";
             btnCaptureWin.Click += delegate { OpenWindowPicker(); };
             toolbar.Children.Add(btnCaptureWin);
+
+            Button btnLiveBridge = MakeButton("⚡ 实时热调", true);
+            btnLiveBridge.ToolTip = "连接已挂载 Bridge 的 WPF / PyQt / PySide / Tkinter 窗口，真机滑块实时调参";
+            btnLiveBridge.Click += delegate { OpenLiveBridgeDialog(); };
+            toolbar.Children.Add(btnLiveBridge);
 
             Button btnOpenFile = MakeButton("📄 HTML/PY", false);
             btnOpenFile.ToolTip = "直接打开单个 .html 页面或 .py (Streamlit/Gradio/Flask) 文件";
@@ -467,11 +474,18 @@ namespace AiUiTuner
                 }
 
                 bool nativeRoute = !string.IsNullOrEmpty(url) && url.IndexOf("/__ai_ui_tuner_native/", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool liveRoute = !string.IsNullOrEmpty(url) && url.IndexOf("/__ai_ui_tuner_live/", StringComparison.OrdinalIgnoreCase) >= 0;
                 string nativeFlag = await _web.CoreWebView2.ExecuteScriptAsync("window.__AI_UI_TUNER_NATIVE_MODE__ === true");
+                string liveFlag = await _web.CoreWebView2.ExecuteScriptAsync("window.__AI_UI_TUNER_LIVE_MODE__ === true");
                 _isNativeMode = nativeRoute || nativeFlag == "true";
+                _isLiveMode = liveRoute || liveFlag == "true";
                 _copyAnnotatedBtn.Visibility = _isNativeMode ? Visibility.Visible : Visibility.Collapsed;
+                if (!_isLiveMode && _liveHighlight != null)
+                {
+                    _liveHighlight.HideHighlight();
+                }
 
-                if (!_isNativeMode)
+                if (!_isNativeMode && !_isLiveMode)
                 {
                     string check = await _web.CoreWebView2.ExecuteScriptAsync("typeof window.__AI_UI_TUNER__");
                     if (check == "\"undefined\"")
@@ -595,6 +609,30 @@ namespace AiUiTuner
             _staticServer.EnableSpaFallback = _spaFallback;
             _staticServer.ApiProxyPrefix = _apiProxyPrefix;
             _staticServer.ApiProxyTarget = _apiProxyTarget;
+            _staticServer.OnLiveHighlight = delegate(int x, int y, int w, int h, bool show)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (_liveHighlight == null) _liveHighlight = new LiveHighlightOverlay();
+                    if (show && _isLiveMode) _liveHighlight.ShowPhysicalRect(x, y, w, h);
+                    else _liveHighlight.HideHighlight();
+                });
+            };
+        }
+
+        private void OpenLiveBridgeDialog()
+        {
+            LiveBridgeDialog dlg = new LiveBridgeDialog(this);
+            if (dlg.ShowDialog() != true || string.IsNullOrEmpty(dlg.SelectedBridgeUrl)) return;
+
+            StopDevServer();
+            EnsureStaticServer(null);
+            _staticServer.LiveBridgeTarget = dlg.SelectedBridgeUrl;
+            _isNativeMode = false;
+            _isLiveMode = true;
+            _copyAnnotatedBtn.Visibility = Visibility.Collapsed;
+            SetStatus("已连接实时热调目标：" + dlg.SelectedSummary);
+            NavigateUrl(_staticServer.LiveTunerUrl);
         }
 
         private void OpenBundledDemo()
@@ -864,6 +902,11 @@ namespace AiUiTuner
                 SetStatus("当前处于原生桌面窗口批注模式（直接在画布上点选 UIA 控件或自由框选即可）");
                 return;
             }
+            if (_isLiveMode)
+            {
+                SetStatus("当前处于实时热调模式（在左侧控件树或线框图选中控件，拖动滑块即可实时改真机）");
+                return;
+            }
             try
             {
                 string res = await _web.CoreWebView2.ExecuteScriptAsync("window.__AI_UI_TUNER__ ? String(window.__AI_UI_TUNER__.toggle()) : 'missing'");
@@ -1049,6 +1092,11 @@ namespace AiUiTuner
 
         private void OnWindowClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            if (_liveHighlight != null)
+            {
+                try { _liveHighlight.Close(); } catch { }
+                _liveHighlight = null;
+            }
             StopDevServer();
             if (_staticServer != null)
             {

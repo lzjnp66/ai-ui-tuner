@@ -138,6 +138,7 @@ namespace AiUiTuner
             string sExt = BridgeShims.BuildBootstrapScript("/*t*/", ShellPreset.ChromeExtension);
             string sMp = BridgeShims.BuildBootstrapScript("/*t*/", ShellPreset.MiniProgram);
             if (!sAuto.Contains("__AI_UI_TUNER_SHIM_HINT__") ||
+                !sAuto.Contains("/__ai_ui_tuner_live/") ||
                 !sElec.Contains("window.electronAPI") ||
                 !sTauri.Contains("window.__TAURI__") ||
                 !sExt.Contains("baseChrome.storage") ||
@@ -283,6 +284,21 @@ namespace AiUiTuner
                         {
                             Console.Error.WriteLine("SELF_TEST_FAIL: native capture.json mismatch");
                             return 16;
+                        }
+
+                        // Live Bridge virtual route + proxy pass-through
+                        server.LiveBridgeTarget = "http://127.0.0.1:" + mockApiPort;
+                        string liveHtml = wc.DownloadString(server.LiveTunerUrl);
+                        if (!liveHtml.Contains("__AI_UI_TUNER_LIVE_MODE__"))
+                        {
+                            Console.Error.WriteLine("SELF_TEST_FAIL: live-tuner.html marker missing");
+                            return 19;
+                        }
+                        string liveProxy = wc.DownloadString(server.BaseUrl + "/__ai_ui_tuner_live/bridge/info");
+                        if (!liveProxy.Contains("\"ok\""))
+                        {
+                            Console.Error.WriteLine("SELF_TEST_FAIL: live bridge proxy mismatch: " + liveProxy);
+                            return 20;
                         }
                     }
 

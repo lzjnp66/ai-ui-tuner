@@ -16,9 +16,8 @@ description: >
   - 顶部「⚙️ 启动/代理」支持自定义启动命令与 `/api` 本地反向代理；
   - 顶部「壳」下拉框支持一键切换 `自动 Web` / `Electron 垫片` / `Tauri 垫片` / `Chrome 扩展` / `小程序 H5` 模拟环境。
 - **Windows 原生桌面软件（WPF 灵动岛、PyQt、Tkinter、WinUI、Flutter 等）**：
-  - 点击顶部「🪟 抓桌面窗口」，从列表选中目标窗口（自动包含无任务栏的置顶透明悬浮窗）或点击屏幕准星拾取，也可粘贴剪贴板截图；
-  - 在画布上点选 UIA 控件或「➕ 自由框选区域」拖拽移位、缩放、改字、标删除、写批注；
-  - 点击「💾 存改码单」会双文件导出 `ui-patch.md` + 带编号标注图 `ui-patch-annotated.png`。
+  - **零侵入模式**：点击顶部「🪟 抓桌面窗口」，从列表选中目标窗口（自动包含无任务栏的置顶透明悬浮窗）或点击屏幕准星拾取，也可粘贴剪贴板截图；导出 `ui-patch.md` + `ui-patch-annotated.png`。
+  - **实时滑块热调模式（v1.2.0）**：将单文件零依赖 Bridge 临时接入目标窗口（WPF：`bridges\wpf\AiUiTunerWpfBridge.cs` 调用 `AiUiTunerWpfBridge.Attach(this);`；PyQt/PySide/Tkinter：`bridges\python\ai_ui_tuner_bridge.py` 调用 `attach(window)`），然后点击顶部「⚡ 实时热调」自动连接 `45821–45830`，拖滑块即刻改真机属性并支持桌面透明高亮框、撤销与全量复位。
 
 ### 方式 B：浏览器网页项目（零改码）
 引导用户在 Chrome / Edge 加载 `e:\workspace\ai-ui-tuner\extension`（开启「开发者模式」→「加载已解压的扩展程序」），打开项目网页后点击扩展图标或按 `Ctrl+Shift+U` 直接呼出悬浮工作台（`Ctrl+Shift+F` 冻结悬停/下拉弹窗）。
@@ -44,5 +43,9 @@ description: >
 2. 依据改码单中的 **进程名、窗口类名、`ControlType`、`ClassName`、`#AutomationId`（WPF `x:Name`）与逻辑 DIP 坐标/尺寸**，在 XAML / C# / PyQt / Flutter 源码中精准定位对应控件并落实修改。
 3. 原生窗口尺寸与位移优先采用改码单给出的 **DIP 逻辑值**（已按窗口 DPI 缩放比自动换算）。
 
+### 2.3 实时热调模式（收到 `# AI UI Patch 改码单（实时热调 · WPF/QT/TKINTER）`）
+1. 依据改码单中的 **控件类型、`#Name`（WPF `x:Name` / Qt `objectName`）、层级路径与 `原值 -> 目标值`** 直接落回 XAML / C# / QSS / Tkinter 源码（优先沿用每行附带的框架建议片段）。
+2. 调完验收后，**务必移除临时挂载的 Bridge 文件与 `Attach(this)` / `attach(window)` 调用行**。
+
 ## 3. 调完清理（必须做）
-若采用方式 C 临时挂载，确认用户验收满意后，**务必移除 `<script src="...ai-ui-tuner.js">` 与临时拷贝文件**，保证正式构建和仓库零残留。
+若采用方式 C 临时挂载或实时热调 Bridge，确认用户验收满意后，**务必移除 `<script src="...ai-ui-tuner.js">`、`Attach(...)` / `attach(...)` 与临时拷贝文件**，保证正式构建和仓库零残留。

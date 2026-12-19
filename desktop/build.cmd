@@ -37,6 +37,9 @@ copy /y "%DESKTOP%lib\WebView2Loader.dll" "%DESKTOP%bin\" >nul
 copy /y "%DESKTOP%lib\WebView2Loader.dll" "%DESKTOP%bin\runtimes\win-x64\native\" >nul
 copy /y "%ROOT%\core\ai-ui-tuner.js" "%DESKTOP%bin\ai-ui-tuner.js" >nul
 copy /y "%DESKTOP%assets\native-tuner.html" "%DESKTOP%bin\native-tuner.html" >nul
+copy /y "%DESKTOP%assets\live-tuner.html" "%DESKTOP%bin\live-tuner.html" >nul
+if not exist "%DESKTOP%bin\bridges" mkdir "%DESKTOP%bin\bridges"
+xcopy /y /q /e "%ROOT%\bridges\*" "%DESKTOP%bin\bridges\" >nul
 
 if not exist "%DESKTOP%bin\demo" mkdir "%DESKTOP%bin\demo"
 xcopy /y /q /e "%ROOT%\demo\*" "%DESKTOP%bin\demo\" >nul

@@ -47,7 +47,7 @@ namespace AiUiTuner
             string header =
                 "(function(){\n" +
                 "  try {\n" +
-                "    if (window.location && window.location.pathname && window.location.pathname.indexOf('/__ai_ui_tuner_native/') === 0) { return; }\n" +
+                "    if (window.location && window.location.pathname && (window.location.pathname.indexOf('/__ai_ui_tuner_native/') === 0 || window.location.pathname.indexOf('/__ai_ui_tuner_live/') === 0)) { return; }\n" +
                 "  } catch (_) {}\n" +
                 "  try {\n" +
                 "    if (window.chrome && window.chrome.webview) {\n" +
@@ -217,7 +217,7 @@ namespace AiUiTuner
             string guard =
                 "(function(){\n" +
                 "  try {\n" +
-                "    if (window.location && window.location.pathname && window.location.pathname.indexOf('/__ai_ui_tuner_native/') === 0) { return; }\n" +
+                "    if (window.location && window.location.pathname && (window.location.pathname.indexOf('/__ai_ui_tuner_native/') === 0 || window.location.pathname.indexOf('/__ai_ui_tuner_live/') === 0)) { return; }\n" +
                 "  } catch (_) {}\n" +
                 "  window.__AI_UI_TUNER_AUTO_OPEN__ = true;\n" +
                 "})();\n";
@@ -226,7 +226,7 @@ namespace AiUiTuner
                 ? ""
                 : "(function(){\n" +
                   "  try {\n" +
-                  "    if (window.location && window.location.pathname && window.location.pathname.indexOf('/__ai_ui_tuner_native/') === 0) { return; }\n" +
+                  "    if (window.location && window.location.pathname && (window.location.pathname.indexOf('/__ai_ui_tuner_native/') === 0 || window.location.pathname.indexOf('/__ai_ui_tuner_live/') === 0)) { return; }\n" +
                   "  } catch (_) {}\n" +
                   tunerScript + "\n" +
                   "})();\n";

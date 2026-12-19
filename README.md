@@ -1,6 +1,6 @@
 # AI UI Tuner · 通用前端 & 原生桌面 UI 调参工作台
 
-一个**零外部依赖**的通用 UI 调试与调参工作台，现已升级至 **v1.1.0**，同时覆盖 **Web / Python AI 前端** 与 **Windows 原生桌面软件**，提供三种使用方式：
+一个**零外部依赖**的通用 UI 调试与调参工作台，现已升级至 **v1.2.0**，同时覆盖 **Web / Python AI 前端** 与 **Windows 原生桌面软件（支持零侵入批注 + 真机实时滑块热调）**，提供三种使用方式：
 
 1. **V3 Windows 独立桌面软件（`AI-UI-Tuner.exe`）** — 双击运行，零侵入拖入 Web/Python 项目，或直接抓取任意 Windows 原生桌面窗口（含置顶透明分层窗如 Loom 灵动岛）提取 UIA 控件树进行可视化标注调参。
 2. **V2 Chrome / Edge 浏览器扩展（Manifest V3）** — 在任意网页点击扩展图标或按 `Ctrl+Shift+U` 直接呼出（`Ctrl+Shift+F` 冻结悬停菜单）。
@@ -10,7 +10,7 @@
 
 ---
 
-## 支持哪些 UI 项目？（v1.1.0 兼容矩阵）
+## 支持哪些 UI 项目？（v1.2.0 兼容矩阵）
 
 | UI 技术栈 | 是否支持 | 接入方式 |
 | --- | --- | --- |
@@ -19,7 +19,8 @@
 | **Python AI 前端（Streamlit / Gradio / Flask / FastAPI / NiceGUI / Dash）** | ✅ 完美支持 | 直接拖入目录或 `.py` 文件，自动检测 `.venv` / `venv` 启动并改写 `0.0.0.0` URL |
 | **Web Components / Storybook（Shadow DOM & 同源 `<iframe>`）** | ✅ 完美支持 | `core/ai-ui-tuner.js` 递归穿透开放 Shadow DOM 与同源 iframe，输出 `>>>` 语义路径 |
 | **WebView2 / Electron / Tauri / Chrome 扩展 / 小程序 H5** | ✅ 完美支持 | 顶部「**壳**」下拉框一键切换防崩溃模拟垫片（默认自动屏蔽 `chrome.webview`） |
-| **Windows 原生桌面 UI（WPF 灵动岛、WinUI、WinForms、PyQt、Tkinter、Qt、Flutter）** | ✅ 可视化批注支持 | 点击「**🪟 抓桌面窗口**」列出并抓取窗口（含无任务栏置顶透明窗），自动提取 **Windows UIA 控件树** 并按 DPI 换算 **逻辑 DIP**，支持拖拽移位/缩放/改字/删隐/自由框选并双文件导出 `ui-patch.md` + `ui-patch-annotated.png` |
+| **Windows 原生桌面 UI（WPF / PyQt / PySide / Tkinter）** | ✅ **实时滑块热调** + 批注 | 既可零侵入用「**🪟 抓桌面窗口**」标注；也可临时挂单文件零依赖 Bridge（`bridges/`）点「**⚡ 实时热调**」边拖滑块边实时改真机圆角/间距/透明度/文案 |
+| **其他原生桌面 UI（WinUI / WinForms / Qt C++ / Flutter）** | ✅ 可视化批注支持 | 点击「**🪟 抓桌面窗口**」列出并抓取窗口（含无任务栏置顶透明窗），自动提取 **Windows UIA 控件树** 并按 DPI 换算 **逻辑 DIP**，双文件导出 `ui-patch.md` + `ui-patch-annotated.png` |
 | **Canvas / WebGL / 无 UIA 节点自绘区域** | ✅ 自由框选批注 | 切换「**➕ 自由框选区域**」或粘贴剪贴板截图，直接框选标注并导出带编号图与改码单 |
 
 ---
@@ -39,9 +40,10 @@
 
 ### 方式一：Windows 桌面独立软件（推荐）
 
-前往 [GitHub Releases](https://github.com/lzjnp66/ai-ui-tuner/releases) 下载 `AI-UI-Tuner-v1.1.0-win-x64.zip` 解压，双击 `AI-UI-Tuner.exe`：
+前往 [GitHub Releases](https://github.com/lzjnp66/ai-ui-tuner/releases) 下载 `AI-UI-Tuner-v1.2.0-win-x64.zip` 解压，双击 `AI-UI-Tuner.exe`：
 - **Web / Python 项目**：直接拖入项目文件夹、`.html` 或 `.py` 文件，或点击「**⚙️ 启动/代理**」自定义命令与 `/api` 转发；
-- **原生桌面窗口（如 Loom 灵动岛）**：点击「**🪟 抓桌面窗口**」选中目标或点屏幕拾取，在画布上点选 UIA 控件/自由框选调整后，点击「**💾 存改码单**」同步导出 `ui-patch.md` + `ui-patch-annotated.png`。
+- **原生桌面窗口（零侵入）**：点击「**🪟 抓桌面窗口**」选中目标或点屏幕拾取，在画布上点选 UIA 控件/自由框选调整后，点击「**💾 存改码单**」同步导出 `ui-patch.md` + `ui-patch-annotated.png`；
+- **原生桌面窗口（真机实时滑块热调）**：将 `bridges/` 下的单文件 Bridge 临时加入目标项目（WPF：`AiUiTunerBridge.AiUiTunerWpfBridge.Attach(this);`；PyQt/PySide/Tkinter：`attach(window)`），然后点击「**⚡ 实时热调**」连接端口 `45821–45830`。
 
 ### 方式二：Chrome / Edge 浏览器扩展（Manifest V3）
 
@@ -70,10 +72,14 @@
 ai-ui-tuner/
 ├── core/
 │   └── ai-ui-tuner.js       # V1 核心内核（Shadow DOM/iframe 穿透、Tailwind、冻结、主题切换）
-├── desktop/                 # V3 Windows 独立桌面软件 (.NET 4.8 WPF + WebView2 + UIA)
-│   ├── src/                 # MainWindow / StaticServer / DevServerRunner / BridgeShims / NativeWindowCapture / Dialogs
+├── bridges/                 # 第四层：零依赖单文件实时热调 Bridge SDK (ai-ui-tuner-live/1)
+│   ├── wpf/AiUiTunerWpfBridge.cs
+│   └── python/ai_ui_tuner_bridge.py
+├── desktop/                 # V3 Windows 独立桌面软件 (.NET 4.8 WPF + WebView2 + UIA + Live Hub)
+│   ├── src/                 # MainWindow / StaticServer / DevServerRunner / BridgeShims / NativeWindowCapture / Live* / Dialogs
 │   ├── assets/
-│   │   └── native-tuner.html # 原生窗口视觉批注与标注图导出画布
+│   │   ├── native-tuner.html # 原生窗口视觉批注与标注图导出画布
+│   │   └── live-tuner.html   # 实时热调 3 栏工作台（树 + 线框 + 滑块）
 │   ├── lib/
 │   └── build.cmd            # 一键编译脚本（产出 desktop/bin/AI-UI-Tuner.exe）
 ├── extension/               # V2 Manifest V3 浏览器扩展

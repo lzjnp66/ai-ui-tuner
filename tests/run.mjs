@@ -512,7 +512,7 @@ test("5. v1.1.0 Shadow DOM / iframe selector piercing, Tailwind suggestions, fre
 
   vm.runInContext(src, ctx);
   const api = windowObj.__AI_UI_TUNER__;
-  assert.equal(api.version, "1.1.0");
+  assert.equal(api.version, "1.2.0");
   api.open();
 
   // Tailwind suggestion
@@ -578,4 +578,29 @@ test("6. native-tuner.html exists, inline script parses cleanly, and exposes nat
   assert.match(m[1], /__AI_UI_TUNER_NATIVE_MODE__/);
   assert.match(m[1], /exportPatch/);
   assert.match(m[1], /exportAnnotatedPng/);
+});
+
+test("7. v1.2.0 live-tuner.html and WPF/Python bridge files exist and parse cleanly", () => {
+  const livePath = path.join(root, "desktop", "assets", "live-tuner.html");
+  assert.equal(fs.existsSync(livePath), true, "desktop/assets/live-tuner.html must exist");
+  const html = fs.readFileSync(livePath, "utf8");
+  const m = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(m && m[1], "live-tuner.html must contain inline script");
+  assert.doesNotThrow(() => new Function(m[1]));
+  assert.match(m[1], /__AI_UI_TUNER_LIVE_MODE__/);
+  assert.match(m[1], /exportPatch/);
+  assert.match(m[1], /\.\/bridge\/patch/);
+  assert.match(m[1], /\.\/bridge\/reset/);
+
+  const wpfBridge = path.join(root, "bridges", "wpf", "AiUiTunerWpfBridge.cs");
+  assert.equal(fs.existsSync(wpfBridge), true, "bridges/wpf/AiUiTunerWpfBridge.cs must exist");
+  const wpfSrc = fs.readFileSync(wpfBridge, "utf8");
+  assert.equal(wpfSrc.includes("System.Web.Extensions"), false, "WPF bridge must not depend on System.Web.Extensions");
+  assert.match(wpfSrc, /ai-ui-tuner-live\/1/);
+
+  const pyBridge = path.join(root, "bridges", "python", "ai_ui_tuner_bridge.py");
+  assert.equal(fs.existsSync(pyBridge), true, "bridges/python/ai_ui_tuner_bridge.py must exist");
+  const pySrc = fs.readFileSync(pyBridge, "utf8");
+  assert.match(pySrc, /def attach\(/);
+  assert.match(pySrc, /ai-ui-tuner-live\/1/);
 });

@@ -3,7 +3,7 @@ import os
 import zipfile
 
 
-VERSION = "v1.1.0"
+VERSION = "v1.2.0"
 
 
 def add_dir(zf: zipfile.ZipFile, src_dir: str, arc_prefix: str) -> int:
@@ -28,6 +28,15 @@ def main() -> None:
     native_html = os.path.join(bin_dir, "native-tuner.html")
     if not os.path.isfile(native_html):
         raise FileNotFoundError(f"Missing {native_html}; ensure desktop/build.cmd copied native-tuner.html.")
+    live_html = os.path.join(bin_dir, "live-tuner.html")
+    if not os.path.isfile(live_html):
+        raise FileNotFoundError(f"Missing {live_html}; ensure desktop/build.cmd copied live-tuner.html.")
+    wpf_bridge = os.path.join(bin_dir, "bridges", "wpf", "AiUiTunerWpfBridge.cs")
+    if not os.path.isfile(wpf_bridge):
+        raise FileNotFoundError(f"Missing {wpf_bridge}; ensure desktop/build.cmd copied bridges/.")
+    py_bridge = os.path.join(bin_dir, "bridges", "python", "ai_ui_tuner_bridge.py")
+    if not os.path.isfile(py_bridge):
+        raise FileNotFoundError(f"Missing {py_bridge}; ensure desktop/build.cmd copied bridges/.")
 
     release_dir = os.path.join(root, "release")
     os.makedirs(release_dir, exist_ok=True)

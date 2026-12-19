@@ -1,5 +1,5 @@
 /*!
- * AI UI Tuner v1.1.0
+ * AI UI Tuner v1.2.0
  * Universal zero-dependency Shadow DOM UI adjustment workbench for AI-generated frontends.
  * Shortcut: Ctrl+Shift+U (toggle) | Ctrl+Shift+F (freeze hover/menu) | Esc (cancel pick/edit) | Ctrl+Z (undo)
  */
@@ -15,7 +15,7 @@
   }
 
   var HOST_ID = "ai-ui-tuner-host";
-  var VERSION = "1.1.0";
+  var VERSION = "1.2.0";
 
   var state = {
     open: false,

@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI UI Tuner · 原生桌面实时热调工作台</title>
+  <style>
+    :root {
+      --bg: #070b12;
+      --panel: #0f172a;
+      --card: rgba(30, 41, 59, 0.65);
+      --border: rgba(148, 163, 184, 0.22);
+      --cyan: #22d3ee;
+      --sky: #38bdf8;
+      --indigo: #6366f1;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+      font-size: 12.5px;
+    }
+    .app { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100vh; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 12px; background: rgba(15, 23, 42, 0.96);
+      border-bottom: 1px solid var(--border); flex-wrap: wrap;
+    }
+    .tb-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
+    .btn {
+      padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(30, 41, 59, 0.9); color: var(--text); font-size: 12px;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 4px; user-select: none;
+    }
+    .btn:hover { border-color: rgba(56,189,248,0.65); background: rgba(56,189,248,0.16); }
+    .btn:disabled { opacity: 0.4; cursor: default; }
+    .btn.active { background: rgba(34,211,238,0.22); border-color: var(--cyan); color: #fff; font-weight: 600; }
+    .btn.primary { background: linear-gradient(135deg, var(--cyan), var(--indigo)); border-color: transparent; color: #090d16; font-weight: 700; }
+    .btn.danger { color: #fca5a5; border-color: rgba(248,113,113,0.35); }
+    .btn.danger:hover { background: rgba(239,68,68,0.22); }
+    .pill {
+      padding: 3px 9px; border-radius: 999px;
+      background: rgba(34,211,238,0.12); border: 1px solid rgba(34,211,238,0.35);
+      color: var(--sky); font-size: 11.5px; font-variant-numeric: tabular-nums;
+    }
+    .workspace {
+      display: grid;
+      grid-template-columns: 270px minmax(0, 1fr) 360px;
+      min-height: 0;
+    }
+    .tree-pane, .prop-pane {
+      display: flex; flex-direction: column; background: var(--panel); min-height: 0;
+    }
+    .tree-pane { border-right: 1px solid var(--border); }
+    .prop-pane { border-left: 1px solid var(--border); }
+    .pane-head { padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    .tree-list { flex: 1 1 auto; overflow-y: auto; padding: 6px; }
+    .tree-row {
+      display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+      border-radius: 5px; cursor: pointer; font-size: 12px; white-space: nowrap;
+      overflow: hidden; text-overflow: ellipsis;
+    }
+    .tree-row:hover { background: rgba(56,189,248,0.12); }
+    .tree-row.selected { background: rgba(34,211,238,0.22); color: #fff; border: 1px solid rgba(34,211,238,0.5); }
+    .tree-row.hidden-node { opacity: 0.48; text-decoration: line-through; }
+    .dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
+    .dot-mod { background: var(--amber); }
+    .dot-del { background: var(--red); }
+    .tree-type { color: var(--sky); font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
+    .tree-name { color: var(--amber); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+    .tree-txt { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+    .stage-scroll {
+      position: relative; overflow: auto;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(34,211,238,0.08), transparent 45%),
+        repeating-conic-gradient(#0c1220 0% 25%, #0f1728 0% 50%) 50% / 20px 20px;
+      display: flex; align-items: center; justify-content: center; padding: 28px;
+    }
+    .wire-stage {
+      position: relative; flex: 0 0 auto;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1.5px solid rgba(148, 163, 184, 0.35);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      overflow: hidden;
+    }
+    .wf-node {
+      position: absolute; border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(30, 41, 59, 0.16); cursor: pointer;
+      display: flex; align-items: flex-start; justify-content: flex-start;
+      padding: 2px 4px; overflow: hidden; font-size: 10.5px; color: rgba(203, 213, 225, 0.78);
+    }
+    .wf-node:hover { border-color: var(--sky); background: rgba(56, 189, 248, 0.12); }
+    .wf-node.selected { border: 2px solid var(--cyan); background: rgba(34, 211, 238, 0.16); z-index: 20; }
+    .wf-node.modified { border-color: var(--amber); }
+    .wf-node.hidden-node { border: 1.5px dashed var(--red); background: rgba(239, 68, 68, 0.12); opacity: 0.6; }
+    .tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--border); background: rgba(11, 15, 23, 0.65);
+    }
+    .tab {
+      padding: 9px 6px; border: 0; border-bottom: 2px solid transparent;
+      background: transparent; color: var(--muted); font-weight: 600; font-size: 12px; cursor: pointer;
+    }
+    .tab.active { color: var(--sky); border-bottom-color: var(--cyan); }
+    .prop-body { flex: 1 1 auto; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .card {
+      padding: 10px; border-radius: 8px; background: var(--card);
+      border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 8px;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+    .label { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; word-break: break-all; }
+    .badge {
+      padding: 1px 6px; border-radius: 999px; background: rgba(56,189,248,0.18);
+      color: var(--sky); font-size: 11px; font-variant-numeric: tabular-nums;
+    }
+    input[type="text"], textarea {
+      width: 100%; padding: 5px 8px; border-radius: 6px;
+      border: 1px solid rgba(255,255,255,0.14); background: rgba(11,15,23,0.9);
+      color: var(--text); font-family: inherit; font-size: 12px; outline: none;
+    }
+    input[type="text"]:focus, textarea:focus { border-color: var(--cyan); }
+    input[type="range"] { width: 100%; accent-color: var(--cyan); cursor: pointer; }
+    input[type="color"] { width: 28px; height: 24px; border: 0; padding: 0; background: transparent; cursor: pointer; }
+    .hidden { display: none !important; }
+    .toast {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      padding: 7px 14px; border-radius: 999px; background: #0f172a;
+      border: 1px solid var(--cyan); color: #f8fafc; font-size: 12px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5); opacity: 0; pointer-events: none;
+      transition: opacity 0.2s; z-index: 60;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="tb-group">
+        <span class="pill" id="connBadge">连接中…</span>
+        <button type="button" class="btn" id="btnRefresh">🔄 刷新控件树</button>
+        <button type="button" class="btn active" id="btnOverlay">✨ 桌面高亮框: 开</button>
+        <div class="sep"></div>
+        <button type="button" class="btn" id="zoomFit">适应</button>
+        <button type="button" class="btn" id="zoom100">100%</button>
+        <button type="button" class="btn" id="zoom150">150%</button>
+        <button type="button" class="btn" id="zoom200">200%</button>
+        <span class="pill" id="zoomLabel">100%</span>
+      </div>
+      <div class="tb-group">
+        <button type="button" class="btn" id="btnUndo" disabled>撤销</button>
+        <button type="button" class="btn danger" id="btnReset">全部复位</button>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <aside class="tree-pane">
+        <div class="pane-head">
+          <input type="text" id="treeSearch" placeholder="搜索控件类型 / Name / 文案…" />
+        </div>
+        <div class="tree-list" id="treeList"></div>
+      </aside>
+
+      <div class="stage-scroll" id="stageScroll">
+        <div class="wire-stage" id="wireStage"></div>
+      </div>
+
+      <aside class="prop-pane">
+        <div class="tabs">
+          <button type="button" class="tab active" data-tab="props">属性热调</button>
+          <button type="button" class="tab" data-tab="trash">回收站 <span class="badge" id="bTrash">0</span></button>
+          <button type="button" class="tab" data-tab="export">导出 <span class="badge" id="bDiff">0</span></button>
+        </div>
+        <div class="prop-body">
+          <div id="pProps"></div>
+          <div id="pTrash" class="hidden"></div>
+          <div id="pExport" class="hidden"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (function (global) {
+      "use strict";
+
+      global.__AI_UI_TUNER_LIVE_MODE__ = true;
+
+      var state = {
+        open: true,
+        framework: "wpf",
+        windowTitle: "",
+        width: 640,
+        height: 400,
+        dpiScale: 1,
+        nodes: [],
+        diffs: [],
+        selectedId: "",
+        overlayOn: true,
+        zoom: 1,
+        undoStack: [],
+        activeTab: "props",
+        filterText: ""
+      };
+
+      var dom = {};
+      var patchTimers = {};
+      var hlTimer = 0;
+
+      function $(id) { return document.getElementById(id); }
+
+      function escHtml(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+          return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
+        });
+      }
+
+      function showToast(msg) {
+        if (!dom.toast) return;
+        dom.toast.textContent = msg;
+        dom.toast.style.opacity = "1";
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(function () {
+          if (dom.toast) dom.toast.style.opacity = "0";
+        }, 1800);
+      }
+
+      function findNode(id) {
+        for (var i = 0; i < state.nodes.length; i++) {
+          if (state.nodes[i].id === id) return state.nodes[i];
+        }
+        return null;
+      }
+
+      function modifiedMap() {
+        var m = {};
+        for (var i = 0; i < state.diffs.length; i++) {
+          m[state.diffs[i].id] = true;
+        }
+        return m;
+      }
+
+      function sendHighlight(nodeId) {
+        if (!state.overlayOn) {
+          fetch("./highlight-overlay", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ show: false, x: 0, y: 0, w: 0, h: 0 })
+          }).catch(function () {});
+          return;
+        }
+        clearTimeout(hlTimer);
+        hlTimer = setTimeout(function () {
+          if (!nodeId) {
+            fetch("./highlight-overlay", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ show: false, x: 0, y: 0, w: 0, h: 0 })
+            }).catch(function () {});
+            return;
+          }
+          fetch("./bridge/highlight", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: nodeId })
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+              var sr = res && res.screenRect;
+              var body = sr
+                ? { show: true, x: sr.x, y: sr.y, w: sr.w, h: sr.h }
+                : { show: false, x: 0, y: 0, w: 0, h: 0 };
+              return fetch("./highlight-overlay", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body)
+              });
+            })
+            .catch(function () {});
+        }, 40);
+      }
+
+      function fetchTreeAndDiff() {
+        return Promise.all([
+          fetch("./bridge/tree", { cache: "no-store" }).then(function (r) { return r.json(); }),
+          fetch("./bridge/diff", { cache: "no-store" }).then(function (r) { return r.json(); })
+        ]).then(function (pair) {
+          var tree = pair[0] || {};
+          var diff = pair[1] || {};
+          state.framework = tree.framework || state.framework;
+          state.windowTitle = tree.windowTitle || state.windowTitle;
+          state.width = tree.width || state.width || 640;
+          state.height = tree.height || state.height || 400;
+          state.dpiScale = tree.dpiScale || state.dpiScale || 1;
+          state.nodes = Array.isArray(tree.nodes) ? tree.nodes : [];
+          state.diffs = Array.isArray(diff.diffs) ? diff.diffs : [];
+          if (state.selectedId && !findNode(state.selectedId)) state.selectedId = "";
+          if (!state.selectedId && state.nodes.length > 0) state.selectedId = state.nodes[0].id;
+          renderAll();
+        }).catch(function (err) {
+          dom.connBadge.textContent = "连接异常: " + (err && err.message || err);
+        });
+      }
+
+      function sendPatch(id, prop, value, immediate) {
+        var key = id + "::" + prop;
+        var run = function () {
+          fetch("./bridge/patch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id: id, prop: prop, value: String(value) })
+          })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+              if (!res || !res.ok) {
+                showToast("热调失败：" + (res && res.error || "未知错误"));
+                return;
+              }
+              state.undoStack.push({ id: id, prop: prop, prev: res.orig });
+              if (state.undoStack.length > 60) state.undoStack.shift();
+              var n = findNode(id);
+              if (n && n.props) {
+                n.props[prop] = String(value);
+                if (prop === "visibility") n.visible = String(value).toLowerCase() === "visible";
+              }
+              return fetch("./bridge/diff", { cache: "no-store" })
+                .then(function (r) { return r.json(); })
+                .then(function (d) {
+                  state.diffs = Array.isArray(d.diffs) ? d.diffs : [];
+                  updateHeader();
+                  renderTree();
+                  renderWireframe();
+                  renderTrash();
+                  renderExport();
+                  if (immediate) sendHighlight(id);
+                });
+            })
+            .catch(function (err) {
+              showToast("请求失败：" + (err && err.message || err));
+            });
+        };
+
+        clearTimeout(patchTimers[key]);
+        if (immediate) run();
+        else patchTimers[key] = setTimeout(run, 35);
+      }
+
+      function undo() {
+        var act = state.undoStack.pop();
+        if (!act) return;
+        fetch("./bridge/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: act.id, prop: act.prop })
+        }).then(function () {
+          showToast("已撤销 " + act.prop);
+          return fetchTreeAndDiff();
+        });
+      }
+
+      function resetAll() {
+        fetch("./bridge/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({})
+        }).then(function () {
+          state.undoStack = [];
+          showToast("已将目标窗口全部复位至原始样式");
+          return fetchTreeAndDiff();
+        });
+      }
+
+      function resetNode(id) {
+        fetch("./bridge/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: id })
+        }).then(function () {
+          showToast("已复位该控件");
+          return fetchTreeAndDiff();
+        });
+      }
+
+      function applyZoom(z) {
+        state.zoom = Math.max(0.25, Math.min(3, z));
+        dom.wireStage.style.width = Math.round(state.width * state.zoom) + "px";
+        dom.wireStage.style.height = Math.round(state.height * state.zoom) + "px";
+        dom.zoomLabel.textContent = Math.round(state.zoom * 100) + "%";
+        renderWireframe();
+      }
+
+      function fitZoom() {
+        var aw = Math.max(180, dom.stageScroll.clientWidth - 60);
+        var ah = Math.max(140, dom.stageScroll.clientHeight - 60);
+        var z = Math.min(aw / Math.max(1, state.width), ah / Math.max(1, state.height));
+        if (z > 1.5) z = Math.min(1.8, z);
+        applyZoom(z);
+      }
+
+      function updateHeader() {
+        dom.connBadge.textContent = state.framework.toUpperCase() + " 实时连接 · " + (state.windowTitle || "未命名") + " (" + Math.round(state.width) + "×" + Math.round(state.height) + " dip)";
+        dom.btnOverlay.classList.toggle("active", state.overlayOn);
+        dom.btnOverlay.textContent = state.overlayOn ? "✨ 桌面高亮框: 开" : "✨ 桌面高亮框: 关";
+        dom.btnUndo.disabled = state.undoStack.length === 0;
+        var delCount = 0;
+        for (var i = 0; i < state.nodes.length; i++) {
+          if (!state.nodes[i].visible) delCount++;
+        }
+        dom.bTrash.textContent = String(delCount);
+        dom.bDiff.textContent = String(state.diffs.length);
+      }
+
+      function renderTree() {
+        var q = String(state.filterText || "").trim().toLowerCase();
+        var mod = modifiedMap();
+        var html = [];
+        for (var i = 0; i < state.nodes.length; i++) {
+          var n = state.nodes[i];
+          var txt = (n.props && n.props.text) || "";
+          if (q) {
+            var hay = (n.type + " " + n.name + " " + txt + " " + n.path).toLowerCase();
+            if (hay.indexOf(q) < 0) continue;
+          }
+          var indent = q ? 4 : Math.min(10, n.depth) * 12;
+          var cls = "tree-row" + (n.id === state.selectedId ? " selected" : "") + (!n.visible ? " hidden-node" : "");
+          var dot = !n.visible ? '<span class="dot dot-del"></span>' : (mod[n.id] ? '<span class="dot dot-mod"></span>' : "");
+          html.push(
+            '<div class="' + cls + '" data-nid="' + escHtml(n.id) + '" style="padding-left:' + (8 + indent) + 'px;">' +
+            dot +
+            '<span class="tree-type">' + escHtml(n.type) + '</span>' +
+            (n.name ? '<span class="tree-name">#' + escHtml(n.name) + '</span>' : '') +
+            (txt ? '<span class="tree-txt">"' + escHtml(txt.slice(0, 14)) + '"</span>' : '') +
+            '</div>'
+          );
+        }
+        dom.treeList.innerHTML = html.join("") || '<div class="label" style="padding:10px;">未匹配到控件</div>';
+        dom.treeList.querySelectorAll("[data-nid]").forEach(function (row) {
+          var id = row.getAttribute("data-nid");
+          row.onmouseenter = function () { sendHighlight(id); };
+          row.onclick = function () {
+            state.selectedId = id;
+            switchTab("props");
+            renderAll();
+            sendHighlight(id);
+          };
+        });
+      }
+
+      function renderWireframe() {
+        var mod = modifiedMap();
+        var z = state.zoom;
+        var out = [];
+        for (var i = 0; i < state.nodes.length; i++) {
+          var n = state.nodes[i];
+          if (n.depth === 0) continue;
+          var w = Math.max(4, n.w * z);
+          var h = Math.max(4, n.h * z);
+          var cls = "wf-node" + (n.id === state.selectedId ? " selected" : "") + (mod[n.id] ? " modified" : "") + (!n.visible ? " hidden-node" : "");
+          var lbl = n.name ? ("#" + n.name) : ((n.props && n.props.text) ? n.props.text.slice(0, 10) : n.type);
+          out.push(
+            '<div class="' + cls + '" data-wf-id="' + escHtml(n.id) + '" style="left:' + (n.x * z) + 'px;top:' + (n.y * z) + 'px;width:' + w + 'px;height:' + h + 'px;z-index:' + (n.depth + 1) + ';" title="' + escHtml(n.path) + '">' +
+            (w >= 36 && h >= 18 ? escHtml(lbl) : "") +
+            '</div>'
+          );
+        }
+        dom.wireStage.innerHTML = out.join("");
+        dom.wireStage.querySelectorAll("[data-wf-id]").forEach(function (box) {
+          var id = box.getAttribute("data-wf-id");
+          box.onmouseenter = function () { sendHighlight(id); };
+          box.onclick = function (ev) {
+            ev.stopPropagation();
+            state.selectedId = id;
+            switchTab("props");
+            renderAll();
+            sendHighlight(id);
+          };
+        });
+      }
+
+      function parseNum(s, fallback) {
+        var n = parseFloat(String(s || ""));
+        return isNaN(n) ? fallback : n;
+      }
+
+      function toColorInput(s, fallback) {
+        if (!s) return fallback;
+        var v = String(s).trim();
+        if (/^#[0-9a-fA-F]{6}$/.test(v)) return v;
+        if (/^#[0-9a-fA-F]{8}$/.test(v)) return "#" + v.slice(3);
+        return fallback;
+      }
+
+      function renderProps() {
+        var n = findNode(state.selectedId);
+        if (!n) {
+          dom.pProps.innerHTML = '<div class="card"><div style="font-weight:700;">未选中控件</div><div class="label">请在左侧控件树或中间线框图点击一个控件，拖动滑块即可实时修改真机原生窗口。</div></div>';
+          return;
+        }
+        var ed = n.editable || [];
+        function can(p) { return ed.indexOf(p) >= 0; }
+        var pr = n.props || {};
+        var crVal = parseNum(String(pr.cornerRadius || "").split(",")[0], 0);
+        var fsVal = parseNum(pr.fontSize, 13);
+        var opVal = Math.round(parseNum(pr.opacity, 1) * 100);
+        var oxVal = parseNum(pr.offsetX, 0);
+        var oyVal = parseNum(pr.offsetY, 0);
+        var padFirst = parseNum(String(pr.padding || "").split(",")[0], 0);
+        var marFirst = parseNum(String(pr.margin || "").split(",")[0], 0);
+
+        var html = [];
+        html.push('<div class="card">');
+        html.push('  <div class="row"><strong style="color:#f8fafc;">' + escHtml(n.type + (n.name ? "#" + n.name : "")) + '</strong><span class="badge">' + Math.round(n.w) + '×' + Math.round(n.h) + ' dip</span></div>');
+        html.push('  <div class="mono label">' + escHtml(n.path) + '</div>');
+        html.push('  <div class="grid2">');
+        html.push('    <button type="button" class="btn" id="lpParent"' + (n.parentId ? '' : ' disabled') + '>选父级 ↑</button>');
+        html.push('    <button type="button" class="btn danger" id="lpToggleVis">' + (n.visible ? '🗑️ 隐藏控件' : '♻️ 恢复显示') + '</button>');
+        html.push('    <button type="button" class="btn" id="lpHighlight">✨ 桌面高亮</button>');
+        html.push('    <button type="button" class="btn" id="lpResetOne">复位本节点</button>');
+        html.push('  </div>');
+        html.push('</div>');
+
+        html.push('<div class="card">');
+        html.push('  <strong style="color:#f8fafc;">实时热调属性（拖滑块真机即刻生效）</strong>');
+        if (can("text")) {
+          html.push('  <div><div class="label">文案 (text)</div><input type="text" id="lpText" value="' + escHtml(pr.text || "") + '"></div>');
+        }
+        if (can("width")) {
+          html.push('  <div class="grid2"><label><div class="label">宽 (width)</div><input type="text" id="lpW" value="' + escHtml(pr.width || "") + '"></label><label><div class="label">高 (height)</div><input type="text" id="lpH" value="' + escHtml(pr.height || "") + '"></label></div>');
+        }
+        if (can("cornerRadius")) {
+          html.push('  <div><div class="row"><span>圆角 (cornerRadius)</span><span class="mono" id="lvCr">' + crVal + '</span></div><input type="range" id="lrCr" min="0" max="48" value="' + crVal + '"></div>');
+        }
+        if (can("padding")) {
+          html.push('  <div><div class="row"><span>内边距 (padding)</span><span class="mono" id="lvPad">' + escHtml(pr.padding || "0") + '</span></div><input type="range" id="lrPad" min="0" max="48" value="' + padFirst + '"><input type="text" id="ltPad" value="' + escHtml(pr.padding || "") + '" placeholder="统一值或 L,T,R,B" style="margin-top:4px;"></div>');
+        }
+        if (can("margin")) {
+          html.push('  <div><div class="row"><span>外边距 (margin)</span><span class="mono" id="lvMar">' + escHtml(pr.margin || "0") + '</span></div><input type="range" id="lrMar" min="0" max="48" value="' + marFirst + '"><input type="text" id="ltMar" value="' + escHtml(pr.margin || "") + '" placeholder="统一值或 L,T,R,B" style="margin-top:4px;"></div>');
+        }
+        if (can("fontSize")) {
+          html.push('  <div><div class="row"><span>字号 (fontSize)</span><span class="mono" id="lvFs">' + fsVal + '</span></div><input type="range" id="lrFs" min="8" max="48" value="' + fsVal + '"></div>');
+        }
+        if (can("opacity")) {
+          html.push('  <div><div class="row"><span>透明度 (opacity)</span><span class="mono" id="lvOp">' + opVal + '%</span></div><input type="range" id="lrOp" min="5" max="100" value="' + opVal + '"></div>');
+        }
+        if (can("offsetX")) {
+          html.push('  <div><div class="row"><span>水平位移 (offsetX)</span><span class="mono" id="lvOx">' + oxVal + '</span></div><input type="range" id="lrOx" min="-120" max="120" value="' + oxVal + '"></div>');
+          html.push('  <div><div class="row"><span>垂直位移 (offsetY)</span><span class="mono" id="lvOy">' + oyVal + '</span></div><input type="range" id="lrOy" min="-120" max="120" value="' + oyVal + '"></div>');
+        }
+        if (can("background") || can("foreground")) {
+          html.push('  <div class="grid2" style="padding-top:4px;">');
+          if (can("foreground")) {
+            html.push('    <label class="row"><span>文字色</span><input type="color" id="lcFg" value="' + toColorInput(pr.foreground, "#f8fafc") + '"></label>');
+          }
+          if (can("background")) {
+            html.push('    <label class="row"><span>背景色</span><input type="color" id="lcBg" value="' + toColorInput(pr.background, "#1e293b") + '"></label>');
+          }
+          html.push('  </div>');
+        }
+        html.push('</div>');
+
+        dom.pProps.innerHTML = html.join("");
+
+        $("lpParent").onclick = function () {
+          if (n.parentId) { state.selectedId = n.parentId; renderAll(); sendHighlight(n.parentId); }
+        };
+        $("lpToggleVis").onclick = function () {
+          var nextVis = n.visible ? (state.framework === "wpf" ? "Collapsed" : "Hidden") : "Visible";
+          sendPatch(n.id, "visibility", nextVis, true);
+        };
+        $("lpHighlight").onclick = function () { sendHighlight(n.id); };
+        $("lpResetOne").onclick = function () { resetNode(n.id); };
+
+        if ($("lpText")) {
+          $("lpText").oninput = function (e) { sendPatch(n.id, "text", e.target.value, false); };
+        }
+        if ($("lpW")) {
+          $("lpW").onchange = function (e) { sendPatch(n.id, "width", e.target.value, true); };
+          $("lpH").onchange = function (e) { sendPatch(n.id, "height", e.target.value, true); };
+        }
+        function bindRange(id, lblId, prop, fmt) {
+          var r = $(id);
+          if (!r) return;
+          r.oninput = function () {
+            var v = fmt(r.value);
+            if ($(lblId)) $(lblId).textContent = v;
+            sendPatch(n.id, prop, v, false);
+          };
+          r.onchange = function () { sendPatch(n.id, prop, fmt(r.value), true); };
+        }
+        bindRange("lrCr", "lvCr", "cornerRadius", function (v) { return String(v); });
+        bindRange("lrFs", "lvFs", "fontSize", function (v) { return String(v); });
+        bindRange("lrOp", "lvOp", "opacity", function (v) { return (Number(v) / 100).toFixed(2); });
+        bindRange("lrOx", "lvOx", "offsetX", function (v) { return String(v); });
+        bindRange("lrOy", "lvOy", "offsetY", function (v) { return String(v); });
+        if ($("lrPad")) {
+          $("lrPad").oninput = function (e) {
+            var v = state.framework === "tkinter" ? (e.target.value + "," + e.target.value) : e.target.value;
+            $("lvPad").textContent = v;
+            $("ltPad").value = v;
+            sendPatch(n.id, "padding", v, false);
+          };
+          $("ltPad").onchange = function (e) { sendPatch(n.id, "padding", e.target.value, true); };
+        }
+        if ($("lrMar")) {
+          $("lrMar").oninput = function (e) {
+            var v = e.target.value;
+            $("lvMar").textContent = v;
+            $("ltMar").value = v;
+            sendPatch(n.id, "margin", v, false);
+          };
+          $("ltMar").onchange = function (e) { sendPatch(n.id, "margin", e.target.value, true); };
+        }
+        if ($("lcFg")) {
+          $("lcFg").oninput = function (e) { sendPatch(n.id, "foreground", e.target.value, false); };
+        }
+        if ($("lcBg")) {
+          $("lcBg").oninput = function (e) { sendPatch(n.id, "background", e.target.value, false); };
+        }
+      }
+
+      function renderTrash() {
+        var rows = [];
+        for (var i = 0; i < state.nodes.length; i++) {
+          var n = state.nodes[i];
+          if (n.visible) continue;
+          rows.push(
+            '<div class="row" style="padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);">' +
+            '<div style="min-width:0;flex:1;"><div class="mono">' + escHtml(n.type + (n.name ? "#" + n.name : "")) + '</div><div class="label mono">' + escHtml(n.path) + '</div></div>' +
+            '<button type="button" class="btn primary" data-restore="' + escHtml(n.id) + '">恢复</button></div>'
+          );
+        }
+        dom.pTrash.innerHTML = '<div class="card"><strong style="color:#f8fafc;">已隐藏的原生控件</strong>' + (rows.join("") || '<div class="label">暂无隐藏控件。</div>') + '</div>';
+        dom.pTrash.querySelectorAll("[data-restore]").forEach(function (btn) {
+          btn.onclick = function () { sendPatch(btn.getAttribute("data-restore"), "visibility", "Visible", true); };
+        });
+      }
+
+      function suggestCode(fw, prop, val) {
+        if (fw === "wpf") {
+          var map = {
+            cornerRadius: 'CornerRadius="' + val + '"',
+            margin: 'Margin="' + val + '"',
+            padding: 'Padding="' + val + '"',
+            opacity: 'Opacity="' + val + '"',
+            fontSize: 'FontSize="' + val + '"',
+            width: 'Width="' + val + '"',
+            height: 'Height="' + val + '"',
+            background: 'Background="' + val + '"',
+            foreground: 'Foreground="' + val + '"',
+            text: 'Text="' + val + '"',
+            visibility: 'Visibility="' + val + '"'
+          };
+          return map[prop] || "";
+        }
+        if (fw === "qt") {
+          var qmap = {
+            cornerRadius: "border-radius: " + val + "px;",
+            background: "background-color: " + val + ";",
+            foreground: "color: " + val + ";",
+            fontSize: "font-size: " + val + "px;"
+          };
+          return qmap[prop] || "";
+        }
+        if (fw === "tkinter") {
+          var tmap = {
+            text: 'text="' + val + '"',
+            background: 'bg="' + val + '"',
+            foreground: 'fg="' + val + '"'
+          };
+          return tmap[prop] || "";
+        }
+        return "";
+      }
+
+      function exportPatch() {
+        var fw = (state.framework || "native").toUpperCase();
+        var lines = [];
+        lines.push("# AI UI Patch 改码单（实时热调 · " + fw + "）");
+        lines.push("> 窗口: `" + (state.windowTitle || "未命名") + "` | 逻辑尺寸: `" + Math.round(state.width) + "×" + Math.round(state.height) + " dip` | 变更总计: " + state.diffs.length + " 项");
+        lines.push("");
+        if (state.diffs.length === 0) {
+          lines.push("当前尚未记录任何实时修改。请在工作台选中原生控件并拖动滑块调整。");
+          return lines.join("\n");
+        }
+        var grouped = {};
+        var order = [];
+        for (var i = 0; i < state.diffs.length; i++) {
+          var d = state.diffs[i];
+          if (!grouped[d.id]) {
+            grouped[d.id] = { meta: d, items: [] };
+            order.push(d.id);
+          }
+          grouped[d.id].items.push(d);
+        }
+        for (var j = 0; j < order.length; j++) {
+          var g = grouped[order[j]];
+          var m = g.meta;
+          lines.push("## " + m.type + (m.name ? " `#" + m.name + "`" : ""));
+          lines.push("- 路径: `" + m.path + "`");
+          for (var k = 0; k < g.items.length; k++) {
+            var it = g.items[k];
+            var hint = suggestCode(state.framework, it.prop, it.next);
+            lines.push("  - `" + it.prop + "`: `" + it.orig + "` -> `" + it.next + "`" + (hint ? ("  (建议: `" + hint + "`)") : ""));
+          }
+          lines.push("");
+        }
+        return lines.join("\n");
+      }
+
+      function renderExport() {
+        var md = exportPatch();
+        dom.pExport.innerHTML = [
+          '<div class="card">',
+          '  <div class="row"><strong style="color:#f8fafc;">实时热调改码单 (Markdown)</strong><span class="badge">' + state.diffs.length + ' 项</span></div>',
+          '  <div class="label">可直接复制发给 AI 落回 XAML / C# / PyQt / Tkinter 源码；记得完成后移除临时 Attach 一行。</div>',
+          '  <textarea id="leText" rows="16" readonly>' + escHtml(md) + '</textarea>',
+          '  <button type="button" class="btn primary" id="leCopy">复制给 AI</button>',
+          '</div>'
+        ].join("");
+        $("leCopy").onclick = function () {
+          var text = exportPatch();
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () { showToast("已复制实时热调改码单"); });
+          } else {
+            var ta = $("leText");
+            ta.select();
+            try { document.execCommand("copy"); showToast("已复制改码单"); } catch (_) {}
+          }
+        };
+      }
+
+      function switchTab(tab) {
+        state.activeTab = tab;
+        document.querySelectorAll(".tab").forEach(function (t) {
+          t.classList.toggle("active", t.getAttribute("data-tab") === tab);
+        });
+        dom.pProps.classList.toggle("hidden", tab !== "props");
+        dom.pTrash.classList.toggle("hidden", tab !== "trash");
+        dom.pExport.classList.toggle("hidden", tab !== "export");
+        if (tab === "trash") renderTrash();
+        if (tab === "export") renderExport();
+      }
+
+      function renderAll() {
+        updateHeader();
+        renderTree();
+        renderWireframe();
+        renderProps();
+        renderTrash();
+        renderExport();
+      }
+
+      function init() {
+        dom.connBadge = $("connBadge");
+        dom.btnRefresh = $("btnRefresh");
+        dom.btnOverlay = $("btnOverlay");
+        dom.zoomFit = $("zoomFit");
+        dom.zoom100 = $("zoom100");
+        dom.zoom150 = $("zoom150");
+        dom.zoom200 = $("zoom200");
+        dom.zoomLabel = $("zoomLabel");
+        dom.btnUndo = $("btnUndo");
+        dom.btnReset = $("btnReset");
+        dom.treeSearch = $("treeSearch");
+        dom.treeList = $("treeList");
+        dom.stageScroll = $("stageScroll");
+        dom.wireStage = $("wireStage");
+        dom.bTrash = $("bTrash");
+        dom.bDiff = $("bDiff");
+        dom.pProps = $("pProps");
+        dom.pTrash = $("pTrash");
+        dom.pExport = $("pExport");
+        dom.toast = $("toast");
+
+        dom.btnRefresh.onclick = fetchTreeAndDiff;
+        dom.btnOverlay.onclick = function () {
+          state.overlayOn = !state.overlayOn;
+          updateHeader();
+          sendHighlight(state.overlayOn ? state.selectedId : "");
+        };
+        dom.zoomFit.onclick = fitZoom;
+        dom.zoom100.onclick = function () { applyZoom(1); };
+        dom.zoom150.onclick = function () { applyZoom(1.5); };
+        dom.zoom200.onclick = function () { applyZoom(2); };
+        dom.btnUndo.onclick = undo;
+        dom.btnReset.onclick = resetAll;
+        dom.treeSearch.oninput = function (e) { state.filterText = e.target.value; renderTree(); };
+        document.querySelectorAll(".tab").forEach(function (t) {
+          t.onclick = function () { switchTab(t.getAttribute("data-tab")); };
+        });
+        window.addEventListener("resize", fitZoom);
+        document.addEventListener("keydown", function (ev) {
+          if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && String(ev.key).toLowerCase() === "z") {
+            var ae = document.activeElement;
+            if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
+            ev.preventDefault();
+            undo();
+          }
+        });
+
+        fetchTreeAndDiff().then(fitZoom);
+      }
+
+      global.__AI_UI_TUNER__ = {
+        version: "1.2.0",
+        mode: "live",
+        open: function () { state.open = true; },
+        close: function () { state.open = false; },
+        toggle: function () { return state.open; },
+        isOpen: function () { return !!state.open; },
+        exportPatch: exportPatch,
+        resetAll: resetAll,
+        undo: undo,
+        _state: state
+      };
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", init);
+      } else {
+        init();
+      }
+    })(window);
+  </script>
+</body>
+</html>

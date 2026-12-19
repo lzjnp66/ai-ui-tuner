@@ -293,6 +293,8 @@ namespace AiUiTuner
         public bool EnableSpaFallback { get; set; }
         public string ApiProxyPrefix { get; set; }
         public string ApiProxyTarget { get; set; }
+        public string LiveBridgeTarget { get; set; }
+        public Action<int, int, int, int, bool> OnLiveHighlight { get; set; }
 
         public StaticServer(string rootDir)
         {
@@ -327,6 +329,11 @@ namespace AiUiTuner
         public string NativeTunerUrl
         {
             get { return BaseUrl + "/__ai_ui_tuner_native/index.html"; }
+        }
+
+        public string LiveTunerUrl
+        {
+            get { return BaseUrl + "/__ai_ui_tuner_live/index.html"; }
         }
 
         public void SetRoot(string rootDir)
@@ -507,7 +514,7 @@ namespace AiUiTuner
                             WriteError(stream, 405, "Method Not Allowed");
                             return;
                         }
-                        string nativeHtmlPath = ResolveNativeTunerHtmlPath();
+                        string nativeHtmlPath = ResolveAssetHtmlPath("native-tuner.html");
                         if (string.IsNullOrEmpty(nativeHtmlPath) || !File.Exists(nativeHtmlPath))
                         {
                             WriteError(stream, 404, "native-tuner.html Not Found");
@@ -515,6 +522,51 @@ namespace AiUiTuner
                         }
                         byte[] htmlBytes = File.ReadAllBytes(nativeHtmlPath);
                         WriteBytes(stream, 200, "OK", "text/html; charset=utf-8", htmlBytes, method == "GET");
+                        return;
+                    }
+
+                    // 1b) Virtual routes for Live Native Bridge Tuner (Layer 4)
+                    if (rawPath.Equals("/__ai_ui_tuner_live/index.html", StringComparison.OrdinalIgnoreCase) ||
+                        rawPath.Equals("/__ai_ui_tuner_live/", StringComparison.OrdinalIgnoreCase) ||
+                        rawPath.Equals("/__ai_ui_tuner_live", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (method != "GET" && method != "HEAD")
+                        {
+                            WriteError(stream, 405, "Method Not Allowed");
+                            return;
+                        }
+                        string liveHtmlPath = ResolveAssetHtmlPath("live-tuner.html");
+                        if (string.IsNullOrEmpty(liveHtmlPath) || !File.Exists(liveHtmlPath))
+                        {
+                            WriteError(stream, 404, "live-tuner.html Not Found");
+                            return;
+                        }
+                        byte[] htmlBytes = File.ReadAllBytes(liveHtmlPath);
+                        WriteBytes(stream, 200, "OK", "text/html; charset=utf-8", htmlBytes, method == "GET");
+                        return;
+                    }
+                    if (rawPath.Equals("/__ai_ui_tuner_live/highlight-overlay", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (method != "POST")
+                        {
+                            WriteError(stream, 405, "Method Not Allowed");
+                            return;
+                        }
+                        HandleLiveHighlightOverlay(reqBody);
+                        WriteBytes(stream, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"), true);
+                        return;
+                    }
+                    if (rawPath.StartsWith("/__ai_ui_tuner_live/bridge/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string liveTarget = LiveBridgeTarget;
+                        if (string.IsNullOrEmpty(liveTarget))
+                        {
+                            WriteBytes(stream, 503, "Service Unavailable", "application/json; charset=utf-8",
+                                Encoding.UTF8.GetBytes("{\"ok\":false,\"error\":\"Live bridge not connected\"}"), method != "HEAD");
+                            return;
+                        }
+                        string rest = rawUrlWithQuery.Substring("/__ai_ui_tuner_live/bridge/".Length);
+                        ForwardProxyRequest(stream, liveTarget, method, "/__tuner/" + rest, reqHeaders, reqBody);
                         return;
                     }
 
@@ -582,15 +634,37 @@ namespace AiUiTuner
             }
         }
 
-        private static string ResolveNativeTunerHtmlPath()
+        private void HandleLiveHighlightOverlay(byte[] reqBody)
+        {
+            Action<int, int, int, int, bool> cb = OnLiveHighlight;
+            if (cb == null) return;
+            try
+            {
+                string json = Encoding.UTF8.GetString(reqBody ?? new byte[0]);
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, object> obj = ser.Deserialize<Dictionary<string, object>>(json);
+                if (obj == null) return;
+                bool show = obj.ContainsKey("show") && Convert.ToBoolean(obj["show"]);
+                int x = obj.ContainsKey("x") ? Convert.ToInt32(obj["x"]) : 0;
+                int y = obj.ContainsKey("y") ? Convert.ToInt32(obj["y"]) : 0;
+                int w = obj.ContainsKey("w") ? Convert.ToInt32(obj["w"]) : 0;
+                int h = obj.ContainsKey("h") ? Convert.ToInt32(obj["h"]) : 0;
+                cb(x, y, w, h, show);
+            }
+            catch
+            {
+            }
+        }
+
+        private static string ResolveAssetHtmlPath(string fileName)
         {
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string[] candidates = new string[]
             {
-                Path.Combine(baseDir, "native-tuner.html"),
-                Path.Combine(baseDir, "assets", "native-tuner.html"),
-                Path.GetFullPath(Path.Combine(baseDir, "..", "assets", "native-tuner.html")),
-                Path.GetFullPath(Path.Combine(baseDir, "..", "..", "desktop", "assets", "native-tuner.html"))
+                Path.Combine(baseDir, fileName),
+                Path.Combine(baseDir, "assets", fileName),
+                Path.GetFullPath(Path.Combine(baseDir, "..", "assets", fileName)),
+                Path.GetFullPath(Path.Combine(baseDir, "..", "..", "desktop", "assets", fileName))
             };
             for (int i = 0; i < candidates.Length; i++)
             {
