@@ -482,6 +482,11 @@ test("4. Demo, README, and global Antigravity Skill files are present and aligne
   const repoSkill = fs.readFileSync(path.join(root, "skill", "SKILL.md"), "utf8");
   const globalSkill = fs.readFileSync("C:/Users/11520/.gemini/config/skills/ai-ui-tuner/SKILL.md", "utf8");
   assert.equal(repoSkill, globalSkill, "Repo skill and global skill copy must match");
+  assert.match(repoSkill, /v1\.3\.0/);
+  assert.match(repoSkill, /WinForms/);
+  assert.match(repoSkill, /WinUI 3/);
+  assert.match(repoSkill, /挂载向导/);
+  assert.match(repoSkill, /改前\/改后对比/);
 
   const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
   assert.match(readme, /Ctrl\+Shift\+U/);

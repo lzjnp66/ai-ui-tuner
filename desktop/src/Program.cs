@@ -355,10 +355,11 @@ namespace AiUiTuner
                 Directory.CreateDirectory(Path.Combine(wpfDir, "src"));
                 string wpfFile = Path.Combine(wpfDir, "src", "MyIslandWindow.cs");
                 File.WriteAllText(wpfFile,
-                    "using System.Windows;\r\npublic class MyIslandWindow : Window {\r\n  public MyIslandWindow() {\r\n    Content = null;\r\n  }\r\n}\r\n",
+                    "using System.Windows;\r\npublic class MyIslandWindow : Window {\r\n  public MyIslandWindow() {\r\n    var dummy = new System.Windows.Controls.Button {\r\n      Content = \"×\",\r\n    };\r\n    Content = null;\r\n  }\r\n}\r\n",
                     new UTF8Encoding(true));
                 BridgeInspectionResult wpfIns = BridgeInjector.InspectProject(wpfDir);
                 if (wpfIns.Framework != BridgeFramework.Wpf || wpfIns.Candidates.Count == 0) return "wpf detect failed";
+                if (wpfIns.Candidates[0].AnchorPreview != "Content = null;") return "wpf anchor matched initializer: " + wpfIns.Candidates[0].AnchorPreview;
                 BridgeOperationResult wpfMount = BridgeInjector.Mount(wpfIns, wpfIns.Candidates[0]);
                 if (!wpfMount.Ok) return "wpf mount failed: " + wpfMount.Summary;
                 // Simulate user editing the source file while mounted

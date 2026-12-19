@@ -731,12 +731,12 @@ namespace AiUiTuner
                     bestRank = 1;
                     break;
                 }
-                if (bestRank > 2 && Regex.IsMatch(trim, @"^Content\s*="))
+                if (bestRank > 2 && Regex.IsMatch(trim, @"^Content\s*=.*;\s*(?://.*)?$"))
                 {
                     bestIdx = i;
                     bestRank = 2;
                 }
-                else if (bestRank > 3 && (Regex.IsMatch(trim, @"^Title\s*=") || Regex.IsMatch(trim, @"^Text\s*=")))
+                else if (bestRank > 3 && Regex.IsMatch(trim, @"^(?:Title|Text)\s*=.*;\s*(?://.*)?$"))
                 {
                     bestIdx = i;
                     bestRank = 3;

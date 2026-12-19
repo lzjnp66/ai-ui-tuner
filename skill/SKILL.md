@@ -15,12 +15,16 @@ description: >
   - 自动识别 `npm` / `pnpm` / `yarn` / `bun` 及 SPA History 路由回退；
   - 顶部「⚙️ 启动/代理」支持自定义启动命令与 `/api` 本地反向代理；
   - 顶部「壳」下拉框支持一键切换 `自动 Web` / `Electron 垫片` / `Tauri 垫片` / `Chrome 扩展` / `小程序 H5` 模拟环境。
-- **Windows 原生桌面软件（WPF 灵动岛、PyQt、Tkinter、WinUI、Flutter 等）**：
+- **Windows 原生桌面软件（WPF 灵动岛、WinForms、WinUI 3、PyQt、PySide、Tkinter、Flutter 等）**：
   - **零侵入模式**：点击顶部「🪟 抓桌面窗口」，从列表选中目标窗口（自动包含无任务栏的置顶透明悬浮窗）或点击屏幕准星拾取，也可粘贴剪贴板截图；导出 `ui-patch.md` + `ui-patch-annotated.png`。
-  - **实时滑块热调模式（v1.2.0）**：将单文件零依赖 Bridge 临时接入目标窗口（WPF：`bridges\wpf\AiUiTunerWpfBridge.cs` 调用 `AiUiTunerWpfBridge.Attach(this);`；PyQt/PySide/Tkinter：`bridges\python\ai_ui_tuner_bridge.py` 调用 `attach(window)`），然后点击顶部「⚡ 实时热调」自动连接 `45821–45830`，拖滑块即刻改真机属性并支持桌面透明高亮框、撤销与全量复位。
+  - **实时滑块热调模式（v1.3.0）**：支持 **WPF**（`bridges\wpf\AiUiTunerWpfBridge.cs`）、**WinForms**（`bridges\winforms\AiUiTunerWinFormsBridge.cs`）、**WinUI 3**（`bridges\winui3\AiUiTunerWinUi3Bridge.cs`）与 **PyQt/PySide/Tkinter**（`bridges\python\ai_ui_tuner_bridge.py`）零依赖单文件 Bridge。**推荐优先点击顶部「🧩 挂载向导」**一键自动识别框架/入口窗口并临时注入（兼容纯代码 WPF 与旧式非 SDK `.csproj`），然后点击「⚡ 实时热调」自动连接 `45821–45830`，拖滑块即刻改真机属性并支持桌面透明高亮框、撤销与全量复位；调完在同一向导点击 **「🧹 一键无残留卸载」**（只删 `[AI-UI-TUNER-TEMP]` 标记行 / Python 围栏块与本工具 Bridge 文件，绝不覆盖调参期间写回的正式改动，并支持 0 残留校验）。
+- **三端「改前/改后对比」（v1.3.0）**：
+  - **Web DOM 内核**：顶部 `👁 对比`（单击切换 / 按住偷看 / `Ctrl+Shift+B`）及导出页「改前/改后对比卡片 | Markdown 原文」双视图；
+  - **原生批注画布**：顶部 `🌓 改前/改后分屏`（快捷键 `B`），可拖动青色滑杆左右对比原图与标注；
+  - **实时热调工作台**：顶部 `👁 改前对比` 一键临时还原真机窗口并按序重放恢复，导出页提供「改前/改后对比表（含单项回滚） | Markdown 原文」双视图。
 
 ### 方式 B：浏览器网页项目（零改码）
-引导用户在 Chrome / Edge 加载 `e:\workspace\ai-ui-tuner\extension`（开启「开发者模式」→「加载已解压的扩展程序」），打开项目网页后点击扩展图标或按 `Ctrl+Shift+U` 直接呼出悬浮工作台（`Ctrl+Shift+F` 冻结悬停/下拉弹窗）。
+引导用户在 Chrome / Edge 加载 `e:\workspace\ai-ui-tuner\extension`（开启「开发者模式」→「加载已解压的扩展程序」），打开项目网页后点击扩展图标或按 `Ctrl+Shift+U` 直接呼出悬浮工作台（`Ctrl+Shift+F` 冻结悬停/下拉弹窗，`Ctrl+Shift+B` 改前/改后对比）。
 
 ### 方式 C：WebView2 / Electron / Tauri / 本地开发服务（临时挂载 V1 单文件）
 1. 在目标项目入口 HTML（如 `ui/index.html`、`index.html`）的 `</body>` 前临时追加一行脚本引用（或把 `e:\workspace\ai-ui-tuner\core\ai-ui-tuner.js` 临时复制到项目静态目录后再引）：
@@ -43,9 +47,10 @@ description: >
 2. 依据改码单中的 **进程名、窗口类名、`ControlType`、`ClassName`、`#AutomationId`（WPF `x:Name`）与逻辑 DIP 坐标/尺寸**，在 XAML / C# / PyQt / Flutter 源码中精准定位对应控件并落实修改。
 3. 原生窗口尺寸与位移优先采用改码单给出的 **DIP 逻辑值**（已按窗口 DPI 缩放比自动换算）。
 
-### 2.3 实时热调模式（收到 `# AI UI Patch 改码单（实时热调 · WPF/QT/TKINTER）`）
-1. 依据改码单中的 **控件类型、`#Name`（WPF `x:Name` / Qt `objectName`）、层级路径与 `原值 -> 目标值`** 直接落回 XAML / C# / QSS / Tkinter 源码（优先沿用每行附带的框架建议片段）。
+### 2.3 实时热调模式（收到 `# AI UI Patch 改码单（实时热调 · WPF/WINFORMS/WINUI3/QT/TKINTER）`）
+1. 依据改码单中的 **控件类型、`#Name`（WPF `x:Name` / WinForms `Name` / Qt `objectName`）、层级路径与 `原值 -> 目标值`** 直接落回 XAML / C# / QSS / Tkinter 源码（优先沿用每行附带的框架建议片段）。
 2. 调完验收后，**务必移除临时挂载的 Bridge 文件与 `Attach(this)` / `attach(window)` 调用行**。
 
 ## 3. 调完清理（必须做）
-若采用方式 C 临时挂载或实时热调 Bridge，确认用户验收满意后，**务必移除 `<script src="...ai-ui-tuner.js">`、`Attach(...)` / `attach(...)` 与临时拷贝文件**，保证正式构建和仓库零残留。
+- 若通过 **`🧩 挂载向导`** 挂载：优先回到向导点击 **「🧹 一键无残留卸载」**，再点 **「🔍 扫描零残留」** 确认 `0` 处残留（不会覆盖调参期间写回的正式代码）。
+- 若采用方式 C 临时挂载或手动接入 Bridge：确认用户验收满意后，**务必移除 `<script src="...ai-ui-tuner.js">`、`Attach(...)` / `attach(...)` 与临时拷贝文件**，保证正式构建和仓库零残留。
