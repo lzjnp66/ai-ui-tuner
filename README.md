@@ -1,6 +1,6 @@
 # AI UI Tuner · 通用前端 & 原生桌面 UI 调参工作台
 
-一个**零外部依赖**的通用 UI 调试与调参工作台，现已升级至 **v1.2.0**，同时覆盖 **Web / Python AI 前端** 与 **Windows 原生桌面软件（支持零侵入批注 + 真机实时滑块热调）**，提供三种使用方式：
+一个**零外部依赖**的通用 UI 调试与调参工作台，现已升级至 **v1.3.0**，同时覆盖 **Web / Python AI 前端** 与 **Windows 原生桌面软件（支持零侵入批注 + 真机实时滑块热调 + 一键挂载/零残留卸载向导 + 三端改前/改后对比）**，提供三种使用方式：
 
 1. **V3 Windows 独立桌面软件（`AI-UI-Tuner.exe`）** — 双击运行，零侵入拖入 Web/Python 项目，或直接抓取任意 Windows 原生桌面窗口（含置顶透明分层窗如 Loom 灵动岛）提取 UIA 控件树进行可视化标注调参。
 2. **V2 Chrome / Edge 浏览器扩展（Manifest V3）** — 在任意网页点击扩展图标或按 `Ctrl+Shift+U` 直接呼出（`Ctrl+Shift+F` 冻结悬停菜单）。
@@ -10,7 +10,7 @@
 
 ---
 
-## 支持哪些 UI 项目？（v1.2.0 兼容矩阵）
+## 支持哪些 UI 项目？（v1.3.0 兼容矩阵）
 
 | UI 技术栈 | 是否支持 | 接入方式 |
 | --- | --- | --- |
@@ -19,13 +19,20 @@
 | **Python AI 前端（Streamlit / Gradio / Flask / FastAPI / NiceGUI / Dash）** | ✅ 完美支持 | 直接拖入目录或 `.py` 文件，自动检测 `.venv` / `venv` 启动并改写 `0.0.0.0` URL |
 | **Web Components / Storybook（Shadow DOM & 同源 `<iframe>`）** | ✅ 完美支持 | `core/ai-ui-tuner.js` 递归穿透开放 Shadow DOM 与同源 iframe，输出 `>>>` 语义路径 |
 | **WebView2 / Electron / Tauri / Chrome 扩展 / 小程序 H5** | ✅ 完美支持 | 顶部「**壳**」下拉框一键切换防崩溃模拟垫片（默认自动屏蔽 `chrome.webview`） |
-| **Windows 原生桌面 UI（WPF / PyQt / PySide / Tkinter）** | ✅ **实时滑块热调** + 批注 | 既可零侵入用「**🪟 抓桌面窗口**」标注；也可临时挂单文件零依赖 Bridge（`bridges/`）点「**⚡ 实时热调**」边拖滑块边实时改真机圆角/间距/透明度/文案 |
-| **其他原生桌面 UI（WinUI / WinForms / Qt C++ / Flutter）** | ✅ 可视化批注支持 | 点击「**🪟 抓桌面窗口**」列出并抓取窗口（含无任务栏置顶透明窗），自动提取 **Windows UIA 控件树** 并按 DPI 换算 **逻辑 DIP**，双文件导出 `ui-patch.md` + `ui-patch-annotated.png` |
+| **Windows 原生桌面 UI（WPF / WinForms / WinUI 3 / PyQt / PySide / Tkinter）** | ✅ **实时滑块热调** + 一键挂载向导 | 点「**🧩 挂载向导**」一键自动临时注入并在调完外科手术式零残留卸载（不覆盖你的正式改动）；或零侵入用「**🪟 抓桌面窗口**」标注 |
+| **其他原生桌面 UI（Qt C++ / Flutter / 自绘界面）** | ✅ 可视化批注支持 | 点击「**🪟 抓桌面窗口**」列出并抓取窗口（含无任务栏置顶透明窗），自动提取 **Windows UIA 控件树** 并按 DPI 换算 **逻辑 DIP**，双文件导出 `ui-patch.md` + `ui-patch-annotated.png` |
 | **Canvas / WebGL / 无 UIA 节点自绘区域** | ✅ 自由框选批注 | 切换「**➕ 自由框选区域**」或粘贴剪贴板截图，直接框选标注并导出带编号图与改码单 |
 
 ---
 
-## 核心能力（v1.1.0）
+## 核心能力（v1.3.0）
+
+- **全系原生桌面 Bridge SDK（零第三方依赖）**：在原有 **WPF** 与 **PyQt5/6 / PySide2/6 / Tkinter** 基础上，新增 **WinForms**（`bridges/winforms/AiUiTunerWinFormsBridge.cs`，纯 C# 5.0 零外依）与 **WinUI 3**（`bridges/winui3/AiUiTunerWinUi3Bridge.cs`，兼容 `.NET 6/8+`）。
+- **一键临时挂载 / 零残留卸载向导**：`AI-UI-Tuner.exe` 顶部「**🧩 挂载向导**」自动识别框架与入口窗口（兼容纯代码 WPF 与旧式非 SDK `.csproj`），挂载时保留原始 UTF-8 BOM 与 CRLF/LF，卸载时只剔除 `[AI-UI-TUNER-TEMP]` 标记行/Python 围栏块和本工具 Bridge 文件，绝不覆盖调参期间的正式修改，并附带 `0 残留` 扫描校验。
+- **三端「改前 / 改后对比」**：
+  - **Web DOM 内核**：顶部「**👁 对比**」（支持单击切换、长按临时偷看、`Ctrl+Shift+B`）及导出页「改前/改后对比卡片 | Markdown 原文」双视图；
+  - **原生窗口批注画布**：顶部「**🌓 改前/改后分屏**」（快捷键 `B`），可拖动青色竖线滑杆左右对比原图与标注；
+  - **实时热调工作台**：顶部「**👁 改前对比**」一键临时还原真机窗口并锁定编辑，导出页提供「改前/改后对比表（含单项回滚） | Markdown 原文」双视图。
 
 - **多生态零配置启动器**：支持 `npm/pnpm/yarn/bun`、monorepo 父级 `node_modules`、Python Web UI 自动识别，并提供「**⚙️ 启动/代理**」自定义命令与 `/api` 本地反代配置弹窗。
 - **跨端壳环境模拟垫片**：一键切换 `自动 Web` / `Electron 垫片` / `Tauri 垫片` / `Chrome 扩展` / `小程序 H5`，避免前端因缺少原生 IPC 桥白屏报错。
@@ -40,10 +47,10 @@
 
 ### 方式一：Windows 桌面独立软件（推荐）
 
-前往 [GitHub Releases](https://github.com/lzjnp66/ai-ui-tuner/releases) 下载 `AI-UI-Tuner-v1.2.0-win-x64.zip` 解压，双击 `AI-UI-Tuner.exe`：
+前往 [GitHub Releases](https://github.com/lzjnp66/ai-ui-tuner/releases) 下载 `AI-UI-Tuner-v1.3.0-win-x64.zip` 解压，双击 `AI-UI-Tuner.exe`：
 - **Web / Python 项目**：直接拖入项目文件夹、`.html` 或 `.py` 文件，或点击「**⚙️ 启动/代理**」自定义命令与 `/api` 转发；
 - **原生桌面窗口（零侵入）**：点击「**🪟 抓桌面窗口**」选中目标或点屏幕拾取，在画布上点选 UIA 控件/自由框选调整后，点击「**💾 存改码单**」同步导出 `ui-patch.md` + `ui-patch-annotated.png`；
-- **原生桌面窗口（真机实时滑块热调）**：将 `bridges/` 下的单文件 Bridge 临时加入目标项目（WPF：`AiUiTunerBridge.AiUiTunerWpfBridge.Attach(this);`；PyQt/PySide/Tkinter：`attach(window)`），然后点击「**⚡ 实时热调**」连接端口 `45821–45830`。
+- **原生桌面窗口（真机实时滑块热调）**：点击「**🧩 挂载向导**」自动识别并临时注入单文件 Bridge（支持 **WPF / WinForms / WinUI 3 / PyQt / PySide / Tkinter**），然后点击「**⚡ 实时热调**」连接端口 `45821–45830`；调完回向导点「**🧹 一键无残留卸载**」。
 
 ### 方式二：Chrome / Edge 浏览器扩展（Manifest V3）
 
@@ -74,6 +81,8 @@ ai-ui-tuner/
 │   └── ai-ui-tuner.js       # V1 核心内核（Shadow DOM/iframe 穿透、Tailwind、冻结、主题切换）
 ├── bridges/                 # 第四层：零依赖单文件实时热调 Bridge SDK (ai-ui-tuner-live/1)
 │   ├── wpf/AiUiTunerWpfBridge.cs
+│   ├── winforms/AiUiTunerWinFormsBridge.cs
+│   ├── winui3/AiUiTunerWinUi3Bridge.cs
 │   └── python/ai_ui_tuner_bridge.py
 ├── desktop/                 # V3 Windows 独立桌面软件 (.NET 4.8 WPF + WebView2 + UIA + Live Hub)
 │   ├── src/                 # MainWindow / StaticServer / DevServerRunner / BridgeShims / NativeWindowCapture / Live* / Dialogs

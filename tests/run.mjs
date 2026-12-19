@@ -512,7 +512,7 @@ test("5. v1.1.0 Shadow DOM / iframe selector piercing, Tailwind suggestions, fre
 
   vm.runInContext(src, ctx);
   const api = windowObj.__AI_UI_TUNER__;
-  assert.equal(api.version, "1.2.0");
+  assert.equal(api.version, "1.3.0");
   api.open();
 
   // Tailwind suggestion
@@ -603,4 +603,102 @@ test("7. v1.2.0 live-tuner.html and WPF/Python bridge files exist and parse clea
   const pySrc = fs.readFileSync(pyBridge, "utf8");
   assert.match(pySrc, /def attach\(/);
   assert.match(pySrc, /ai-ui-tuner-live\/1/);
+});
+
+test("8. v1.3.0 WinForms/WinUI 3 bridges and before/after compare hooks on native/live HTML", () => {
+  const wfBridge = path.join(root, "bridges", "winforms", "AiUiTunerWinFormsBridge.cs");
+  assert.equal(fs.existsSync(wfBridge), true, "WinForms bridge must exist");
+  const wfSrc = fs.readFileSync(wfBridge, "utf8");
+  assert.equal(wfSrc.includes("System.Web.Extensions"), false, "WinForms bridge must be zero-dependency");
+  assert.match(wfSrc, /"framework\\":\\"winforms\\"/);
+
+  const ui3Bridge = path.join(root, "bridges", "winui3", "AiUiTunerWinUi3Bridge.cs");
+  assert.equal(fs.existsSync(ui3Bridge), true, "WinUI 3 bridge must exist");
+  const ui3Src = fs.readFileSync(ui3Bridge, "utf8");
+  assert.match(ui3Src, /^#nullable disable/);
+  assert.match(ui3Src, /"framework\\":\\"winui3\\"/);
+
+  const nativeHtml = fs.readFileSync(path.join(root, "desktop", "assets", "native-tuner.html"), "utf8");
+  assert.match(nativeHtml, /id="btnCompare"/);
+  assert.match(nativeHtml, /setCompareMode/);
+
+  const liveHtml = fs.readFileSync(path.join(root, "desktop", "assets", "live-tuner.html"), "utf8");
+  assert.match(liveHtml, /id="btnCompare"/);
+  assert.match(liveHtml, /setCompareOriginal/);
+  assert.match(liveHtml, /fw === "winforms"/);
+  assert.match(liveHtml, /fw === "winui3"/);
+});
+
+test("9. v1.3.0 Web setCompareOriginal losslessly toggles style/text/delete/cssVar/reorder/themeOverride", () => {
+  const src = fs.readFileSync(path.join(root, "core", "ai-ui-tuner.js"), "utf8");
+  const { windowObj, htmlEl, container, card1, card2 } = createFakeDom();
+  const ctx = vm.createContext({
+    window: windowObj,
+    document: windowObj.document,
+    globalThis: windowObj,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Math,
+    setTimeout,
+    clearTimeout
+  });
+  vm.runInContext(src, ctx);
+  const api = windowObj.__AI_UI_TUNER__;
+  api.open();
+
+  const host = htmlEl.children.find((c) => c.id === "ai-ui-tuner-host");
+  const origText = card1.textContent;
+  const origPad = card1.style.getPropertyValue("padding");
+  const origAccent = htmlEl.style.getPropertyValue("--accent-primary");
+  const origOrder = container.children.map((c) => c.id);
+
+  // Edit style, text, cssVar, reorder, delete, themeOverride
+  api._state.selectedEl = card1;
+  api.open();
+  const padInput = host.shadowRoot.querySelector("#rPad");
+  padInput.value = "32";
+  padInput.onchange();
+
+  host.shadowRoot.querySelector("#eEditText").onclick();
+  card1.textContent = "改后标题";
+  windowObj.document._emit("keydown", { key: "Enter", shiftKey: false, preventDefault() {} });
+
+  const accentPicker = host.shadowRoot.querySelector('[data-var-color="--accent-primary"]');
+  accentPicker.value = "#00ff88";
+  accentPicker.oninput();
+
+  api._state.selectedEl = card2;
+  api.open();
+  host.shadowRoot.querySelector("#eMovePrev").onclick();
+  assert.deepEqual(container.children.map((c) => c.id), [origOrder[1], origOrder[0]]);
+
+  api._state.selectedEl = card1;
+  api.open();
+  host.shadowRoot.querySelector("#eDelete").onclick();
+  assert.equal(card1.style.getPropertyValue("display"), "none");
+
+  api.setThemeOverride("dark");
+  assert.equal(htmlEl.getAttribute("data-theme"), "dark");
+
+  // Toggle to original
+  assert.equal(api.setCompareOriginal(true), true);
+  assert.equal(card1.textContent, origText);
+  assert.equal(card1.style.getPropertyValue("padding"), origPad);
+  assert.notEqual(card1.style.getPropertyValue("display"), "none");
+  assert.equal(htmlEl.style.getPropertyValue("--accent-primary"), origAccent);
+  assert.deepEqual(container.children.map((c) => c.id), origOrder);
+  assert.equal(htmlEl.getAttribute("data-theme"), null);
+
+  // Toggle back to edited
+  assert.equal(api.setCompareOriginal(false), false);
+  assert.equal(card1.textContent, "改后标题");
+  assert.equal(card1.style.getPropertyValue("padding"), "32px");
+  assert.equal(card1.style.getPropertyValue("display"), "none");
+  assert.equal(htmlEl.style.getPropertyValue("--accent-primary"), "#00ff88");
+  assert.deepEqual(container.children.map((c) => c.id), [origOrder[1], origOrder[0]]);
+  assert.equal(htmlEl.getAttribute("data-theme"), "dark");
 });

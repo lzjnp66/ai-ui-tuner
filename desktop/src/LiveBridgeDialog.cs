@@ -42,19 +42,27 @@ namespace AiUiTuner
         private readonly TextBlock _statusText;
         private readonly TextBox _snippetBox;
         private readonly Button _tabWpf;
+        private readonly Button _tabWinForms;
+        private readonly Button _tabWinUi3;
         private readonly Button _tabQt;
         private readonly Button _tabTk;
+        private readonly string _initialProjectDir;
         private bool _scanning;
 
         public string SelectedBridgeUrl { get; private set; }
         public string SelectedSummary { get; private set; }
 
-        public LiveBridgeDialog(Window owner)
+        public LiveBridgeDialog(Window owner) : this(owner, null)
+        {
+        }
+
+        public LiveBridgeDialog(Window owner, string initialProjectDir)
         {
             Owner = owner;
-            Title = "⚡ 连接原生桌面实时热调 Bridge（WPF / PyQt / PySide / Tkinter）";
-            Width = 760;
-            Height = 550;
+            _initialProjectDir = initialProjectDir;
+            Title = "⚡ 连接原生桌面实时热调 Bridge（WPF / WinForms / WinUI 3 / PyQt / PySide / Tkinter）";
+            Width = 820;
+            Height = 560;
             MinWidth = 640;
             MinHeight = 460;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -143,31 +151,49 @@ namespace AiUiTuner
             guideHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             guideHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            StackPanel tabRow = new StackPanel { Orientation = Orientation.Horizontal };
-            _tabWpf = MakeButton("WPF C# (单文件零依赖)", true);
-            _tabQt = MakeButton("PyQt / PySide", false);
+            WrapPanel tabRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            _tabWpf = MakeButton("WPF", true);
+            _tabWinForms = MakeButton("WinForms", false);
+            _tabWinUi3 = MakeButton("WinUI 3", false);
+            _tabQt = MakeButton("PyQt/PySide", false);
             _tabTk = MakeButton("Tkinter", false);
-            _tabWpf.Margin = new Thickness(0, 0, 6, 0);
-            _tabQt.Margin = new Thickness(0, 0, 6, 0);
+            _tabWpf.Margin = new Thickness(0, 0, 5, 2);
+            _tabWinForms.Margin = new Thickness(0, 0, 5, 2);
+            _tabWinUi3.Margin = new Thickness(0, 0, 5, 2);
+            _tabQt.Margin = new Thickness(0, 0, 5, 2);
+            _tabTk.Margin = new Thickness(0, 0, 5, 2);
             _tabWpf.Click += delegate { SelectGuide("wpf"); };
+            _tabWinForms.Click += delegate { SelectGuide("winforms"); };
+            _tabWinUi3.Click += delegate { SelectGuide("winui3"); };
             _tabQt.Click += delegate { SelectGuide("qt"); };
             _tabTk.Click += delegate { SelectGuide("tk"); };
             tabRow.Children.Add(_tabWpf);
+            tabRow.Children.Add(_tabWinForms);
+            tabRow.Children.Add(_tabWinUi3);
             tabRow.Children.Add(_tabQt);
             tabRow.Children.Add(_tabTk);
             Grid.SetColumn(tabRow, 0);
             guideHead.Children.Add(tabRow);
 
             StackPanel gOps = new StackPanel { Orientation = Orientation.Horizontal };
-            Button btnCopySnippet = MakeButton("📋 复制接入代码", false);
+            Button btnWizard = MakeButton("🧩 一键挂载 / 卸载向导", true);
+            btnWizard.Click += delegate
+            {
+                BridgeWizardDialog wiz = new BridgeWizardDialog(this, _initialProjectDir);
+                wiz.ShowDialog();
+                ScanPortsAsync();
+            };
+            Button btnCopySnippet = MakeButton("📋 复制代码", false);
+            btnCopySnippet.Margin = new Thickness(6, 0, 0, 0);
             btnCopySnippet.Click += delegate
             {
                 Clipboard.SetText(_snippetBox.Text);
                 _statusText.Text = "已复制接入代码到剪贴板";
             };
-            Button btnOpenBridges = MakeButton("📂 打开 bridges 目录", false);
+            Button btnOpenBridges = MakeButton("📂 bridges", false);
             btnOpenBridges.Margin = new Thickness(6, 0, 0, 0);
             btnOpenBridges.Click += delegate { OpenBridgesFolder(); };
+            gOps.Children.Add(btnWizard);
             gOps.Children.Add(btnCopySnippet);
             gOps.Children.Add(btnOpenBridges);
             Grid.SetColumn(gOps, 1);
@@ -227,15 +253,33 @@ namespace AiUiTuner
         private void SelectGuide(string kind)
         {
             StyleTab(_tabWpf, kind == "wpf");
+            StyleTab(_tabWinForms, kind == "winforms");
+            StyleTab(_tabWinUi3, kind == "winui3");
             StyleTab(_tabQt, kind == "qt");
             StyleTab(_tabTk, kind == "tk");
             if (kind == "wpf")
             {
                 _snippetBox.Text =
-                    "// 1) 将 bridges\\wpf\\AiUiTunerWpfBridge.cs 临时加入目标 WPF 项目（.NET 4.8 与 .NET 6/8 通用，零外部依赖）\r\n" +
-                    "// 2) 在目标 Window 的 Loaded / 构造函数末尾临时加一行：\r\n" +
+                    "// 1) 将 bridges\\wpf\\AiUiTunerWpfBridge.cs 临时加入 WPF 项目（.NET 4.8 与 .NET 6/8 通用，零外部依赖）\r\n" +
+                    "// 2) 在目标 Window 的 Loaded / 构造函数末尾临时加一行（也可直接点上方「一键挂载/卸载向导」）：\r\n" +
                     "AiUiTunerBridge.AiUiTunerWpfBridge.Attach(this);   // 自动监听 127.0.0.1:45821..45830\r\n" +
                     "// 调完导出改码单后，删掉这一行与临时文件即可。";
+            }
+            else if (kind == "winforms")
+            {
+                _snippetBox.Text =
+                    "// 1) 将 bridges\\winforms\\AiUiTunerWinFormsBridge.cs 临时加入 WinForms 项目（.NET 4.8 / .NET 6/8 零依赖）\r\n" +
+                    "// 2) 在 Form 构造函数 InitializeComponent(); 之后临时加一行：\r\n" +
+                    "AiUiTunerBridge.AiUiTunerWinFormsBridge.Attach(this);   // 自动监听 127.0.0.1:45821..45830\r\n" +
+                    "// 调完后可用向导一键无残留卸载。";
+            }
+            else if (kind == "winui3")
+            {
+                _snippetBox.Text =
+                    "// 1) 将 bridges\\winui3\\AiUiTunerWinUi3Bridge.cs 临时加入 WinUI 3 项目（.NET 6/8+ Windows App SDK）\r\n" +
+                    "// 2) 在 Window 构造函数 InitializeComponent(); 之后临时加一行：\r\n" +
+                    "AiUiTunerBridge.AiUiTunerWinUi3Bridge.Attach(this);   // 自动监听 127.0.0.1:45821..45830\r\n" +
+                    "// 调完后可用向导一键无残留卸载。";
             }
             else if (kind == "qt")
             {

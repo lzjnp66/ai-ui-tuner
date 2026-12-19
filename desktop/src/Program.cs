@@ -333,8 +333,121 @@ namespace AiUiTuner
                 return 18;
             }
 
+            // Test BridgeInjector mount / preserve user edits / legacy csproj / zero-residue unmount across 5 frameworks
+            string injCode = RunBridgeInjectorSelfTest(udf);
+            if (injCode != null)
+            {
+                Console.Error.WriteLine("SELF_TEST_FAIL: " + injCode);
+                return 21;
+            }
+
             Console.WriteLine("SELF_TEST_OK windows=" + wins.Count);
             return 0;
+        }
+
+        private static string RunBridgeInjectorSelfTest(string udf)
+        {
+            string root = Path.Combine(udf, "bridge-inj-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                // 1) Pure-code WPF (Content = ..., no InitializeComponent)
+                string wpfDir = Path.Combine(root, "wpf-code");
+                Directory.CreateDirectory(Path.Combine(wpfDir, "src"));
+                string wpfFile = Path.Combine(wpfDir, "src", "MyIslandWindow.cs");
+                File.WriteAllText(wpfFile,
+                    "using System.Windows;\r\npublic class MyIslandWindow : Window {\r\n  public MyIslandWindow() {\r\n    Content = null;\r\n  }\r\n}\r\n",
+                    new UTF8Encoding(true));
+                BridgeInspectionResult wpfIns = BridgeInjector.InspectProject(wpfDir);
+                if (wpfIns.Framework != BridgeFramework.Wpf || wpfIns.Candidates.Count == 0) return "wpf detect failed";
+                BridgeOperationResult wpfMount = BridgeInjector.Mount(wpfIns, wpfIns.Candidates[0]);
+                if (!wpfMount.Ok) return "wpf mount failed: " + wpfMount.Summary;
+                // Simulate user editing the source file while mounted
+                string wpfAfterEdit = File.ReadAllText(wpfFile, Encoding.UTF8) + "// USER_EDIT_KEPT\r\n";
+                File.WriteAllText(wpfFile, wpfAfterEdit, new UTF8Encoding(true));
+                BridgeOperationResult wpfUn = BridgeInjector.Unmount(wpfDir);
+                if (!wpfUn.Ok) return "wpf unmount failed: " + wpfUn.Summary;
+                byte[] wpfRaw = File.ReadAllBytes(wpfFile);
+                if (!(wpfRaw.Length >= 3 && wpfRaw[0] == 0xEF && wpfRaw[1] == 0xBB && wpfRaw[2] == 0xBF)) return "wpf BOM lost";
+                string wpfFinal = Encoding.UTF8.GetString(wpfRaw, 3, wpfRaw.Length - 3);
+                if (!wpfFinal.Contains("USER_EDIT_KEPT")) return "wpf user edit overwritten";
+                if (!wpfFinal.Contains("\r\n")) return "wpf CRLF lost";
+                if (BridgeInjector.ScanResidue(wpfDir).Count != 0) return "wpf residue found";
+
+                // 2) Legacy non-SDK WinForms .csproj
+                string wfDir = Path.Combine(root, "wf-legacy");
+                Directory.CreateDirectory(wfDir);
+                string wfProj = Path.Combine(wfDir, "LegacyApp.csproj");
+                File.WriteAllText(wfProj,
+                    "<Project ToolsVersion=\"15.0\">\n  <ItemGroup>\n    <Compile Include=\"MainForm.cs\" />\n  </ItemGroup>\n</Project>\n",
+                    new UTF8Encoding(false));
+                string wfForm = Path.Combine(wfDir, "MainForm.cs");
+                File.WriteAllText(wfForm,
+                    "using System.Windows.Forms;\npublic class MainForm : Form {\n  public MainForm() {\n    InitializeComponent();\n  }\n}\n",
+                    new UTF8Encoding(false));
+                BridgeInspectionResult wfIns = BridgeInjector.InspectProject(wfDir);
+                if (wfIns.Framework != BridgeFramework.WinForms || !wfIns.HasLegacyCsproj || wfIns.Candidates.Count == 0) return "winforms legacy detect failed";
+                if (!BridgeInjector.Mount(wfIns, wfIns.Candidates[0]).Ok) return "winforms mount failed";
+                if (!File.ReadAllText(wfProj).Contains("AiUiTunerWinFormsBridge.cs")) return "winforms csproj not patched";
+                if (!BridgeInjector.Unmount(wfDir).Ok) return "winforms unmount failed";
+                if (File.ReadAllText(wfProj).Contains("AiUiTunerWinFormsBridge.cs")) return "winforms csproj not cleaned";
+                if (File.ReadAllText(wfForm).Contains("\r\n")) return "winforms LF changed to CRLF";
+                if (BridgeInjector.ScanResidue(wfDir).Count != 0) return "winforms residue found";
+
+                // 3) WinUI 3
+                string ui3Dir = Path.Combine(root, "winui3-app");
+                Directory.CreateDirectory(ui3Dir);
+                File.WriteAllText(Path.Combine(ui3Dir, "App.csproj"),
+                    "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><UseWinUI>true</UseWinUI></PropertyGroup></Project>\n",
+                    Encoding.UTF8);
+                File.WriteAllText(Path.Combine(ui3Dir, "MainWindow.cs"),
+                    "using Microsoft.UI.Xaml;\npublic sealed class MainWindow : Window {\n  public MainWindow() {\n    this.InitializeComponent();\n  }\n}\n",
+                    Encoding.UTF8);
+                BridgeInspectionResult ui3Ins = BridgeInjector.InspectProject(ui3Dir);
+                if (ui3Ins.Framework != BridgeFramework.WinUi3 || ui3Ins.Candidates.Count == 0) return "winui3 detect failed";
+                if (!BridgeInjector.Mount(ui3Ins, ui3Ins.Candidates[0]).Ok) return "winui3 mount failed";
+                if (!BridgeInjector.Unmount(ui3Dir).Ok) return "winui3 unmount failed";
+                if (BridgeInjector.ScanResidue(ui3Dir).Count != 0) return "winui3 residue found";
+
+                // 4) PyQt
+                string qtDir = Path.Combine(root, "pyqt-app");
+                Directory.CreateDirectory(qtDir);
+                string qtFile = Path.Combine(qtDir, "main.py");
+                File.WriteAllText(qtFile,
+                    "from PyQt6.QtWidgets import QMainWindow\nwin = QMainWindow()\nwin.show()\n",
+                    new UTF8Encoding(false));
+                BridgeInspectionResult qtIns = BridgeInjector.InspectProject(qtDir);
+                if (qtIns.Framework != BridgeFramework.PyQtPySide || qtIns.Candidates.Count == 0) return "pyqt detect failed";
+                if (!BridgeInjector.Mount(qtIns, qtIns.Candidates[0]).Ok) return "pyqt mount failed";
+                // Delete manifest to ensure fallback full-tree scan still cleans up
+                File.Delete(qtIns.ManifestPath);
+                if (!BridgeInjector.Unmount(qtDir).Ok) return "pyqt unmount without manifest failed";
+                if (BridgeInjector.ScanResidue(qtDir).Count != 0) return "pyqt residue found";
+
+                // 5) Tkinter
+                string tkDir = Path.Combine(root, "tk-app");
+                Directory.CreateDirectory(tkDir);
+                string tkFile = Path.Combine(tkDir, "app.py");
+                File.WriteAllText(tkFile,
+                    "import tkinter as tk\nroot = tk.Tk()\nroot.mainloop()\n",
+                    new UTF8Encoding(false));
+                BridgeInspectionResult tkIns = BridgeInjector.InspectProject(tkDir);
+                if (tkIns.Framework != BridgeFramework.Tkinter || tkIns.Candidates.Count == 0) return "tkinter detect failed";
+                if (!BridgeInjector.Mount(tkIns, tkIns.Candidates[0]).Ok) return "tkinter mount failed";
+                File.AppendAllText(tkFile, "# USER_PY_EDIT\n", new UTF8Encoding(false));
+                if (!BridgeInjector.Unmount(tkDir).Ok) return "tkinter unmount failed";
+                if (!File.ReadAllText(tkFile).Contains("# USER_PY_EDIT")) return "tkinter user edit lost";
+                if (BridgeInjector.ScanResidue(tkDir).Count != 0) return "tkinter residue found";
+
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return "BridgeInjector exception: " + ex.Message;
+            }
+            finally
+            {
+                try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { }
+            }
         }
 
         private sealed class volatile_flag

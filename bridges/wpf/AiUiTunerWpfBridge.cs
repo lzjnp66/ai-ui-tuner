@@ -719,7 +719,7 @@ namespace AiUiTunerBridge
             Dictionary<string, SavedProp> map;
             if (!_originals.TryGetValue(id, out map))
             {
-                map = new Dictionary<string, SavedProp>();
+                map = new Dictionary<string, SavedProp>(StringComparer.OrdinalIgnoreCase);
                 _originals[id] = map;
             }
             if (!map.ContainsKey(prop))
@@ -733,7 +733,7 @@ namespace AiUiTunerBridge
             Dictionary<string, DiffEntry> map;
             if (!_diffs.TryGetValue(id, out map))
             {
-                map = new Dictionary<string, DiffEntry>();
+                map = new Dictionary<string, DiffEntry>(StringComparer.OrdinalIgnoreCase);
                 _diffs[id] = map;
             }
             DiffEntry entry;

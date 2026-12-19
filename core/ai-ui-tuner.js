@@ -1,7 +1,7 @@
 /*!
- * AI UI Tuner v1.2.0
+ * AI UI Tuner v1.3.0
  * Universal zero-dependency Shadow DOM UI adjustment workbench for AI-generated frontends.
- * Shortcut: Ctrl+Shift+U (toggle) | Ctrl+Shift+F (freeze hover/menu) | Esc (cancel pick/edit) | Ctrl+Z (undo)
+ * Shortcut: Ctrl+Shift+U (toggle) | Ctrl+Shift+F (freeze hover/menu) | Ctrl+Shift+B (compare before/after) | Esc (cancel pick/edit) | Ctrl+Z (undo)
  */
 (function (global) {
   "use strict";
@@ -15,12 +15,14 @@
   }
 
   var HOST_ID = "ai-ui-tuner-host";
-  var VERSION = "1.2.0";
+  var VERSION = "1.3.0";
 
   var state = {
     open: false,
     picking: true,
     frozen: false,
+    comparingOriginal: false,
+    exportView: "diff",       // diff | md
     themeOverride: "auto",    // auto | dark | light
     activeTab: "element", // element | theme | trash | export
     selectedEl: null,
@@ -468,6 +470,11 @@
   }
 
   function setThemeOverride(mode) {
+    if (state.comparingOriginal) setCompareOriginal(false);
+    applyThemeOverrideInternal(mode);
+  }
+
+  function applyThemeOverrideInternal(mode) {
     var rootEl = doc.documentElement;
     if (!rootEl) return;
     captureOrigThemeSnap();
@@ -499,6 +506,100 @@
       var sEl = shadow && shadow.querySelector("#varSearch");
       renderThemeTab(sEl ? sEl.value : "");
     }
+  }
+
+  function applyRawThemeSnap(snap) {
+    var rootEl = doc.documentElement;
+    if (!rootEl || !snap) return;
+    if (rootEl.classList) {
+      if (snap.hadDark) rootEl.classList.add("dark");
+      else rootEl.classList.remove("dark");
+    }
+    if (rootEl.setAttribute && rootEl.removeAttribute) {
+      if (snap.dataTheme != null) rootEl.setAttribute("data-theme", snap.dataTheme);
+      else rootEl.removeAttribute("data-theme");
+    }
+    if (rootEl.style) {
+      if (snap.colorScheme) rootEl.style.setProperty("color-scheme", snap.colorScheme);
+      else rootEl.style.removeProperty("color-scheme");
+    }
+  }
+
+  function moveChildToIndex(parent, el, targetIdx) {
+    if (!parent || !el || !parent.children) return;
+    var sibs = parent.children;
+    if (targetIdx <= 0) {
+      parent.insertBefore(el, sibs[0] || null);
+      return;
+    }
+    if (targetIdx >= sibs.length - 1) {
+      parent.appendChild(el);
+      return;
+    }
+    var curIdx = getElementIndex(el);
+    var ref = curIdx < targetIdx ? sibs[targetIdx + 1] : sibs[targetIdx];
+    parent.insertBefore(el, ref || null);
+  }
+
+  function setCompareOriginal(enabled) {
+    var next = !!enabled;
+    if (next === state.comparingOriginal) return state.comparingOriginal;
+    if (next && state.editingEl) commitInlineTextEdit(false);
+    state.comparingOriginal = next;
+
+    if (next) {
+      state.deletedNodes.forEach(function (info, el) {
+        if (info.prevDisplay) el.style.setProperty("display", info.prevDisplay, info.prevPriority || "");
+        else el.style.removeProperty("display");
+      });
+      state.textEdits.forEach(function (t, el) {
+        el.textContent = t.orig;
+      });
+      state.styleEdits.forEach(function (se, el) {
+        se.props.forEach(function (pInfo, prop) {
+          if (pInfo.origInline) el.style.setProperty(prop, pInfo.origInline);
+          else el.style.removeProperty(prop);
+        });
+      });
+      state.cssVarEdits.forEach(function (ce, name) {
+        if (ce.origInline) doc.documentElement.style.setProperty(name, ce.origInline);
+        else doc.documentElement.style.removeProperty(name);
+      });
+      for (var i = state.reorders.length - 1; i >= 0; i--) {
+        var r = state.reorders[i];
+        moveChildToIndex(r.parent || (r.el && r.el.parentElement), r.el, r.fromIndex);
+      }
+      if (origThemeSnap) applyRawThemeSnap(origThemeSnap);
+    } else {
+      for (var j = 0; j < state.reorders.length; j++) {
+        var r2 = state.reorders[j];
+        moveChildToIndex(r2.parent || (r2.el && r2.el.parentElement), r2.el, r2.toIndex);
+      }
+      state.cssVarEdits.forEach(function (ce, name) {
+        doc.documentElement.style.setProperty(name, ce.next);
+      });
+      state.styleEdits.forEach(function (se, el) {
+        se.props.forEach(function (pInfo, prop) {
+          el.style.setProperty(prop, pInfo.next);
+        });
+      });
+      state.textEdits.forEach(function (t, el) {
+        el.textContent = t.next;
+      });
+      state.deletedNodes.forEach(function (info, el) {
+        el.style.setProperty("display", "none", "important");
+      });
+      if (state.themeOverride && state.themeOverride !== "auto") {
+        applyThemeOverrideInternal(state.themeOverride);
+      }
+    }
+
+    if (ui.compareBanner) {
+      ui.compareBanner.classList.toggle("hidden", !state.comparingOriginal);
+    }
+    updateButtons();
+    scheduleOverlay();
+    return state.comparingOriginal;
   }
 
   function setFrozen(on) {
@@ -579,6 +680,7 @@
 
   function applyStyleProp(el, prop, nextVal, recordUndo) {
     if (!el) return;
+    if (state.comparingOriginal) setCompareOriginal(false);
     var entry = state.styleEdits.get(el);
     if (!entry) {
       entry = {
@@ -612,6 +714,7 @@
   }
 
   function deleteElement(el) {
+    if (state.comparingOriginal) setCompareOriginal(false);
     if (!isSelectable(el)) return;
     var prevDisplay = el.style.getPropertyValue("display");
     var prevPriority = el.style.getPropertyPriority("display");
@@ -635,6 +738,7 @@
   }
 
   function restoreElement(el) {
+    if (state.comparingOriginal) setCompareOriginal(false);
     var info = state.deletedNodes.get(el);
     if (!info) return;
     if (info.prevDisplay) {
@@ -649,6 +753,7 @@
   }
 
   function reorderElement(el, dir) {
+    if (state.comparingOriginal) setCompareOriginal(false);
     if (!el || !el.parentElement) return;
     var parent = el.parentElement;
     var fromIdx = getElementIndex(el);
@@ -668,6 +773,7 @@
     var toIdx = getElementIndex(el);
     state.reorders.push({
       el: el,
+      parent: parent,
       selector: buildSelector(el),
       framework: probeFramework(el),
       fromIndex: fromIdx,
@@ -681,6 +787,7 @@
   }
 
   function startInlineTextEdit(el) {
+    if (state.comparingOriginal) setCompareOriginal(false);
     if (!isSelectable(el)) return;
     if (state.editingEl && state.editingEl !== el) commitInlineTextEdit();
     state.editingEl = el;
@@ -732,6 +839,7 @@
   }
 
   function setCssVar(name, nextVal, recordUndo) {
+    if (state.comparingOriginal) setCompareOriginal(false);
     var info = state.cssVars.get(name);
     var origVal = info ? info.value : (computedStyleOf(doc.documentElement).getPropertyValue(name).trim() || nextVal);
     var prevInline = doc.documentElement.style.getPropertyValue(name);
@@ -750,6 +858,7 @@
   }
 
   function undo() {
+    if (state.comparingOriginal) setCompareOriginal(false);
     if (state.editingEl) {
       commitInlineTextEdit(true);
       return;
@@ -824,8 +933,10 @@
     state.cssVarEdits.clear();
 
     if (origThemeSnap) {
-      setThemeOverride("auto");
+      applyThemeOverrideInternal("auto");
     }
+    state.comparingOriginal = false;
+    if (ui.compareBanner) ui.compareBanner.classList.add("hidden");
     state.frozen = false;
     state.reorders = [];
     state.undoStack = [];
@@ -959,6 +1070,13 @@
       "input[type='text']:focus,textarea:focus{border-color:#22d3ee;}",
       "input[type='color']{width:28px;height:24px;border:0;padding:0;background:transparent;cursor:pointer;}",
       ".badge{padding:1px 6px;border-radius:999px;background:rgba(56,189,248,0.18);color:#38bdf8;font-size:11px;font-variant-numeric:tabular-nums;}",
+      ".compare-banner{position:fixed;top:14px;left:50%;transform:translateX(-50%);pointer-events:auto;padding:7px 14px;border-radius:999px;background:rgba(245,158,11,0.94);color:#090d16;font-size:12px;font-weight:700;border:1px solid #fde68a;box-shadow:0 8px 24px rgba(0,0,0,0.45);cursor:pointer;z-index:18;}",
+      ".seg-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:rgba(11,15,23,0.7);padding:3px;border-radius:7px;border:1px solid rgba(255,255,255,0.08);}",
+      ".diff-card{padding:8px;border-radius:7px;background:rgba(15,23,42,0.85);border:1px solid rgba(255,255,255,0.09);display:flex;flex-direction:column;gap:5px;}",
+      ".diff-pair{display:grid;grid-template-columns:1fr auto 1fr;gap:5px;align-items:center;font-family:ui-monospace,Consolas,monospace;font-size:11px;}",
+      ".diff-before{padding:3px 6px;border-radius:4px;background:rgba(239,68,68,0.14);color:#fca5a5;text-decoration:line-through;word-break:break-all;}",
+      ".diff-after{padding:3px 6px;border-radius:4px;background:rgba(34,211,238,0.14);color:#67e8f9;word-break:break-all;}",
+      ".color-dot{display:inline-block;width:9px;height:9px;border-radius:2px;border:1px solid rgba(255,255,255,0.35);margin-right:4px;vertical-align:middle;}",
       ".toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:7px 14px;border-radius:999px;background:#0f172a;border:1px solid #22d3ee;color:#f8fafc;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.45);opacity:0;pointer-events:none;transition:opacity 0.2s;z-index:20;}"
     ].join("");
     shadow.appendChild(style);
@@ -967,6 +1085,7 @@
     wrap.innerHTML = [
       '<div class="hover-box hidden"><span class="box-tag"></span></div>',
       '<div class="select-box hidden"><span class="box-tag"></span><div class="resize-handle" title="拖拽调整宽高"></div></div>',
+      '<div class="compare-banner hidden" id="compareBanner">👁 正在查看改前原貌（松手或点击返回改后）</div>',
       '<div class="pill" title="点击打开 AI UI 调参台 (Ctrl+Shift+U)"><span class="pill-dot"></span><span>UI 调参 · Ctrl+Shift+U</span></div>',
       '<div class="panel hidden">',
       '  <div class="hd">',
@@ -974,6 +1093,7 @@
       '    <div class="hd-ops">',
       '      <button type="button" class="btn active" id="tPick">🎯 点选: 开</button>',
       '      <button type="button" class="btn" id="tFreeze" title="冻结悬停/下拉弹窗 (Ctrl+Shift+F)">❄️ 冻结</button>',
+      '      <button type="button" class="btn" id="tCompare" title="单击切换或按住预览改前原貌 (Ctrl+Shift+B)">👁 对比</button>',
       '      <button type="button" class="btn" id="tUndo" disabled>撤销</button>',
       '      <button type="button" class="btn" id="tClose" title="收起 (Ctrl+Shift+U)">×</button>',
       '    </div>',
@@ -1005,6 +1125,8 @@
     ui.hd = shadow.querySelector(".hd");
     ui.tPick = shadow.querySelector("#tPick");
     ui.tFreeze = shadow.querySelector("#tFreeze");
+    ui.tCompare = shadow.querySelector("#tCompare");
+    ui.compareBanner = shadow.querySelector("#compareBanner");
     ui.tUndo = shadow.querySelector("#tUndo");
     ui.tClose = shadow.querySelector("#tClose");
     ui.bTrash = shadow.querySelector("#bTrash");
@@ -1032,7 +1154,7 @@
   function updateOverlayBoxes() {
     rafOverlay = 0;
     if (!ui.hoverBox || !ui.selectBox) return;
-    if (!state.open || !state.picking || !state.hoveredEl || state.hoveredEl === state.selectedEl || state.deletedNodes.has(state.hoveredEl)) {
+    if (!state.open || state.comparingOriginal || !state.picking || !state.hoveredEl || state.hoveredEl === state.selectedEl || state.deletedNodes.has(state.hoveredEl)) {
       ui.hoverBox.classList.add("hidden");
     } else {
       try {
@@ -1048,7 +1170,7 @@
       }
     }
 
-    if (!state.open || !state.selectedEl || state.deletedNodes.has(state.selectedEl)) {
+    if (!state.open || state.comparingOriginal || !state.selectedEl || state.deletedNodes.has(state.selectedEl)) {
       ui.selectBox.classList.add("hidden");
     } else {
       try {
@@ -1081,6 +1203,13 @@
     if (ui.tFreeze) {
       ui.tFreeze.classList.toggle("active", state.frozen);
       ui.tFreeze.textContent = state.frozen ? "❄️ 已冻结" : "❄️ 冻结";
+    }
+    if (ui.tCompare) {
+      ui.tCompare.classList.toggle("active", state.comparingOriginal);
+      ui.tCompare.textContent = state.comparingOriginal ? "👁 改前中" : "👁 对比";
+    }
+    if (ui.compareBanner) {
+      ui.compareBanner.classList.toggle("hidden", !state.comparingOriginal);
     }
     ui.tUndo.disabled = state.undoStack.length === 0;
     ui.bTrash.textContent = String(state.deletedNodes.size);
@@ -1307,29 +1436,88 @@
     shadow.querySelector("#btnResetAll").onclick = resetAll;
   }
 
+  function renderDiffCardsHtml() {
+    var cards = [];
+    function swatch(val) {
+      var s = String(val || "").trim();
+      if (/^(#[0-9a-fA-F]{3,8}|rgba?\(|hsla?\()/i.test(s)) {
+        return '<span class="color-dot" style="background:' + escHtml(s) + ';"></span>';
+      }
+      return "";
+    }
+    state.deletedNodes.forEach(function (info) {
+      cards.push(
+        '<div class="diff-card">' +
+        '<div class="mono" style="color:#fca5a5;">删除/隐藏 · ' + escHtml(info.selector) + '</div>' +
+        '<div class="diff-pair"><span class="diff-before">' + escHtml(info.label) + '</span><span>→</span><span class="diff-after">display: none</span></div>' +
+        '</div>'
+      );
+    });
+    state.reorders.forEach(function (r) {
+      cards.push(
+        '<div class="diff-card">' +
+        '<div class="mono" style="color:#cbd5e1;">调序 · ' + escHtml(r.selector) + '</div>' +
+        '<div class="diff-pair"><span class="diff-before">第 ' + (r.fromIndex + 1) + ' 位</span><span>→</span><span class="diff-after">第 ' + (r.toIndex + 1) + ' 位</span></div>' +
+        '</div>'
+      );
+    });
+    state.textEdits.forEach(function (t) {
+      cards.push(
+        '<div class="diff-card">' +
+        '<div class="mono" style="color:#cbd5e1;">文案 · ' + escHtml(t.selector) + '</div>' +
+        '<div class="diff-pair"><span class="diff-before">' + escHtml(t.orig.trim() || "(空)") + '</span><span>→</span><span class="diff-after">' + escHtml(t.next.trim() || "(空)") + '</span></div>' +
+        '</div>'
+      );
+    });
+    state.styleEdits.forEach(function (se) {
+      se.props.forEach(function (pInfo, prop) {
+        cards.push(
+          '<div class="diff-card">' +
+          '<div class="mono" style="color:#cbd5e1;">' + escHtml(se.selector) + ' · <span style="color:#38bdf8;">' + escHtml(prop) + '</span></div>' +
+          '<div class="diff-pair"><span class="diff-before">' + swatch(pInfo.orig) + escHtml(pInfo.orig) + '</span><span>→</span><span class="diff-after">' + swatch(pInfo.next) + escHtml(pInfo.next) + '</span></div>' +
+          '</div>'
+        );
+      });
+    });
+    state.cssVarEdits.forEach(function (ce) {
+      cards.push(
+        '<div class="diff-card">' +
+        '<div class="mono" style="color:#38bdf8;">' + escHtml(ce.name) + '</div>' +
+        '<div class="diff-pair"><span class="diff-before">' + swatch(ce.orig) + escHtml(ce.orig) + '</span><span>→</span><span class="diff-after">' + swatch(ce.next) + escHtml(ce.next) + '</span></div>' +
+        '</div>'
+      );
+    });
+    return cards.join("") || '<div class="label">当前尚未记录任何改动。调样式、改字或删除后这里会自动生成改前/改后对比卡片。</div>';
+  }
+
   function refreshExportTab() {
     updateButtons();
     if (!ui.pExport) return;
     var text = exportPatch();
-    var ta = ui.pExport.querySelector("#exportText");
-    var badge = ui.pExport.querySelector(".badge");
-    if (badge) badge.textContent = countTotalChanges() + " 项";
-    if (ta) {
-      ta.value = text;
-      return;
-    }
+    var total = countTotalChanges();
+    var view = state.exportView === "md" ? "md" : "diff";
 
     ui.pExport.innerHTML = [
       '<div class="card">',
-      '  <div class="row"><strong style="color:#f8fafc;">AI 精准改码单 (Markdown Diff)</strong><span class="badge">' + countTotalChanges() + ' 项</span></div>',
-      '  <div class="label">仅包含实际修改的节点、文案、样式与 CSS 变量，复制发给 AI 即可精准改码。</div>',
-      '  <textarea id="exportText" rows="13" readonly>' + escHtml(text) + '</textarea>',
+      '  <div class="row"><strong style="color:#f8fafc;">AI 精准改码单</strong><span class="badge">' + total + ' 项</span></div>',
+      '  <div class="seg-tabs">',
+      '    <button type="button" class="btn' + (view === "diff" ? " active" : "") + '" id="btnExpDiff">改前/改后对比</button>',
+      '    <button type="button" class="btn' + (view === "md" ? " active" : "") + '" id="btnExpMd">Markdown 原文</button>',
+      '  </div>',
+      view === "diff"
+        ? ('  <div style="display:flex;flex-direction:column;gap:6px;max-height:310px;overflow-y:auto;">' + renderDiffCardsHtml() + '</div>')
+        : ('  <textarea id="exportText" rows="13" readonly>' + escHtml(text) + '</textarea>'),
       '  <div class="grid2">',
       '    <button type="button" class="btn primary" id="btnCopyPatch">复制给 AI</button>',
       '    <button type="button" class="btn" id="btnDownloadPatch">下载 .md</button>',
       '  </div>',
       '</div>'
     ].join("");
+
+    var btnDiff = shadow.querySelector("#btnExpDiff");
+    var btnMd = shadow.querySelector("#btnExpMd");
+    if (btnDiff) btnDiff.onclick = function () { state.exportView = "diff"; refreshExportTab(); };
+    if (btnMd) btnMd.onclick = function () { state.exportView = "md"; refreshExportTab(); };
 
     shadow.querySelector("#btnCopyPatch").onclick = function () {
       var content = exportPatch();
@@ -1400,6 +1588,37 @@
     if (ui.tFreeze) {
       ui.tFreeze.onclick = function () {
         setFrozen(!state.frozen);
+      };
+    }
+    if (ui.tCompare) {
+      var peekTimer = 0;
+      var didPeek = false;
+      ui.tCompare.addEventListener("mousedown", function () {
+        didPeek = false;
+        if (state.comparingOriginal) return;
+        peekTimer = setTimeout(function () {
+          didPeek = true;
+          setCompareOriginal(true);
+        }, 220);
+      });
+      var endPeek = function () {
+        clearTimeout(peekTimer);
+        if (didPeek) {
+          didPeek = false;
+          setCompareOriginal(false);
+        }
+      };
+      ui.tCompare.addEventListener("mouseup", endPeek);
+      ui.tCompare.addEventListener("mouseleave", endPeek);
+      ui.tCompare.onclick = function () {
+        if (didPeek) return;
+        clearTimeout(peekTimer);
+        setCompareOriginal(!state.comparingOriginal);
+      };
+    }
+    if (ui.compareBanner) {
+      ui.compareBanner.onclick = function () {
+        setCompareOriginal(false);
       };
     }
 
@@ -1530,6 +1749,12 @@
         setFrozen(!state.frozen);
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key).toLowerCase() === "b") {
+        e.preventDefault();
+        if (!state.open) open();
+        setCompareOriginal(!state.comparingOriginal);
+        return;
+      }
       if (!state.open) return;
       if (state.editingEl) {
         if (e.key === "Enter" && !e.shiftKey) {
@@ -1595,6 +1820,7 @@
   }
 
   function close() {
+    if (state.comparingOriginal) setCompareOriginal(false);
     if (state.editingEl) commitInlineTextEdit(false);
     state.open = false;
     state.hoveredEl = null;
@@ -1630,6 +1856,8 @@
     undo: undo,
     destroy: destroy,
     setFrozen: setFrozen,
+    setCompareOriginal: setCompareOriginal,
+    isComparingOriginal: function () { return !!state.comparingOriginal; },
     setThemeOverride: setThemeOverride,
     buildSelector: buildSelector,
     suggestTailwindClass: suggestTailwindClass,

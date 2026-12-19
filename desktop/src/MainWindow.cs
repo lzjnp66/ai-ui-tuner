@@ -56,7 +56,7 @@ namespace AiUiTuner
         {
             _initialTarget = initialTarget;
             _smokeCallback = smokeCallback;
-            Title = "AI UI Tuner v1.2.0 — 通用前端 & 原生桌面 UI 调参工作台";
+            Title = "AI UI Tuner v1.3.0 — 通用前端 & 原生桌面 UI 调参工作台";
             MinWidth = 980;
             MinHeight = 640;
 
@@ -108,9 +108,14 @@ namespace AiUiTuner
             toolbar.Children.Add(btnCaptureWin);
 
             Button btnLiveBridge = MakeButton("⚡ 实时热调", true);
-            btnLiveBridge.ToolTip = "连接已挂载 Bridge 的 WPF / PyQt / PySide / Tkinter 窗口，真机滑块实时调参";
+            btnLiveBridge.ToolTip = "连接已挂载 Bridge 的 WPF / WinForms / WinUI 3 / PyQt / PySide / Tkinter 窗口，真机滑块实时调参";
             btnLiveBridge.Click += delegate { OpenLiveBridgeDialog(); };
             toolbar.Children.Add(btnLiveBridge);
+
+            Button btnBridgeWizard = MakeButton("🧩 挂载向导", false);
+            btnBridgeWizard.ToolTip = "一键自动临时挂载或零残留卸载原生桌面 Bridge（WPF / WinForms / WinUI 3 / PyQt / PySide / Tkinter）";
+            btnBridgeWizard.Click += delegate { OpenBridgeWizard(); };
+            toolbar.Children.Add(btnBridgeWizard);
 
             Button btnOpenFile = MakeButton("📄 HTML/PY", false);
             btnOpenFile.ToolTip = "直接打开单个 .html 页面或 .py (Streamlit/Gradio/Flask) 文件";
@@ -622,7 +627,7 @@ namespace AiUiTuner
 
         private void OpenLiveBridgeDialog()
         {
-            LiveBridgeDialog dlg = new LiveBridgeDialog(this);
+            LiveBridgeDialog dlg = new LiveBridgeDialog(this, _currentProjectDir);
             if (dlg.ShowDialog() != true || string.IsNullOrEmpty(dlg.SelectedBridgeUrl)) return;
 
             StopDevServer();
@@ -633,6 +638,16 @@ namespace AiUiTuner
             _copyAnnotatedBtn.Visibility = Visibility.Collapsed;
             SetStatus("已连接实时热调目标：" + dlg.SelectedSummary);
             NavigateUrl(_staticServer.LiveTunerUrl);
+        }
+
+        private void OpenBridgeWizard()
+        {
+            BridgeWizardDialog dlg = new BridgeWizardDialog(this, _currentProjectDir);
+            bool? ok = dlg.ShowDialog();
+            if (ok == true && dlg.OpenLiveConnectAfter)
+            {
+                OpenLiveBridgeDialog();
+            }
         }
 
         private void OpenBundledDemo()

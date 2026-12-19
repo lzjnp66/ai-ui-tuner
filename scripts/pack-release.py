@@ -3,7 +3,7 @@ import os
 import zipfile
 
 
-VERSION = "v1.2.0"
+VERSION = "v1.3.0"
 
 
 def add_dir(zf: zipfile.ZipFile, src_dir: str, arc_prefix: str) -> int:
@@ -34,6 +34,12 @@ def main() -> None:
     wpf_bridge = os.path.join(bin_dir, "bridges", "wpf", "AiUiTunerWpfBridge.cs")
     if not os.path.isfile(wpf_bridge):
         raise FileNotFoundError(f"Missing {wpf_bridge}; ensure desktop/build.cmd copied bridges/.")
+    wf_bridge = os.path.join(bin_dir, "bridges", "winforms", "AiUiTunerWinFormsBridge.cs")
+    if not os.path.isfile(wf_bridge):
+        raise FileNotFoundError(f"Missing {wf_bridge}; ensure desktop/build.cmd copied bridges/.")
+    ui3_bridge = os.path.join(bin_dir, "bridges", "winui3", "AiUiTunerWinUi3Bridge.cs")
+    if not os.path.isfile(ui3_bridge):
+        raise FileNotFoundError(f"Missing {ui3_bridge}; ensure desktop/build.cmd copied bridges/.")
     py_bridge = os.path.join(bin_dir, "bridges", "python", "ai_ui_tuner_bridge.py")
     if not os.path.isfile(py_bridge):
         raise FileNotFoundError(f"Missing {py_bridge}; ensure desktop/build.cmd copied bridges/.")

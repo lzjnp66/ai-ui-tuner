@@ -130,6 +130,34 @@
     input[type="range"] { width: 100%; accent-color: var(--cyan); cursor: pointer; }
     input[type="color"] { width: 28px; height: 24px; border: 0; padding: 0; background: transparent; cursor: pointer; }
     .hidden { display: none !important; }
+    .compare-banner {
+      position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+      padding: 6px 14px; border-radius: 999px;
+      background: rgba(245, 158, 11, 0.95); color: #090d16;
+      border: 1px solid #fde68a; font-size: 12px; font-weight: 700;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45); z-index: 30; cursor: pointer;
+    }
+    .seg-tabs {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+      background: rgba(11,15,23,0.7); padding: 3px; border-radius: 7px;
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    .diff-item {
+      padding: 8px; border-radius: 7px; background: rgba(11,15,23,0.78);
+      border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 5px;
+    }
+    .diff-pair {
+      display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); gap: 5px;
+      align-items: center; font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+    }
+    .diff-before {
+      padding: 3px 6px; border-radius: 4px; background: rgba(239,68,68,0.14);
+      color: #fca5a5; text-decoration: line-through; word-break: break-all;
+    }
+    .diff-after {
+      padding: 3px 6px; border-radius: 4px; background: rgba(34,211,238,0.14);
+      color: #67e8f9; word-break: break-all;
+    }
     .toast {
       position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
       padding: 7px 14px; border-radius: 999px; background: #0f172a;
@@ -154,6 +182,7 @@
         <span class="pill" id="zoomLabel">100%</span>
       </div>
       <div class="tb-group">
+        <button type="button" class="btn" id="btnCompare">👁 改前对比</button>
         <button type="button" class="btn" id="btnUndo" disabled>撤销</button>
         <button type="button" class="btn danger" id="btnReset">全部复位</button>
       </div>
@@ -168,6 +197,7 @@
       </aside>
 
       <div class="stage-scroll" id="stageScroll">
+        <div class="compare-banner hidden" id="compareBanner">👁 正在对比真机改前原貌 · 点击恢复改后</div>
         <div class="wire-stage" id="wireStage"></div>
       </div>
 
@@ -204,6 +234,9 @@
         diffs: [],
         selectedId: "",
         overlayOn: true,
+        comparingOriginal: false,
+        savedCompareDiffs: [],
+        exportView: "table",
         zoom: 1,
         undoStack: [],
         activeTab: "props",
@@ -352,7 +385,67 @@
         else patchTimers[key] = setTimeout(run, 35);
       }
 
+      function setCompareOriginal(enabled) {
+        var next = !!enabled;
+        if (next === state.comparingOriginal) return Promise.resolve(state.comparingOriginal);
+        if (next) {
+          state.savedCompareDiffs = state.diffs.slice();
+          state.comparingOriginal = true;
+          updateHeader();
+          renderProps();
+          return fetch("./bridge/reset", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({})
+          })
+            .then(function () {
+              showToast("已将真机窗口切回改前原貌（点击横幅恢复改后）");
+              return state.comparingOriginal;
+            })
+            .catch(function (err) {
+              state.comparingOriginal = false;
+              updateHeader();
+              renderProps();
+              showToast("切换改前对比失败：" + (err && err.message || err));
+              return false;
+            });
+        }
+
+        // Replay saved diffs sequentially; visibility changes are replayed last.
+        var toReplay = state.savedCompareDiffs.slice().sort(function (a, b) {
+          var av = String(a.prop || "").toLowerCase() === "visibility" ? 1 : 0;
+          var bv = String(b.prop || "").toLowerCase() === "visibility" ? 1 : 0;
+          return av - bv;
+        });
+        state.comparingOriginal = false;
+        state.savedCompareDiffs = [];
+        var chain = Promise.resolve();
+        toReplay.forEach(function (d) {
+          chain = chain.then(function () {
+            return fetch("./bridge/patch", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: d.id, prop: d.prop, value: String(d.next) })
+            });
+          });
+        });
+        return chain
+          .then(function () {
+            showToast("已恢复真机窗口改后效果");
+            return fetchTreeAndDiff();
+          })
+          .then(function () { return false; })
+          .catch(function (err) {
+            showToast("恢复改后效果失败：" + (err && err.message || err));
+            return fetchTreeAndDiff().then(function () { return false; });
+          });
+      }
+
       function undo() {
+        if (state.comparingOriginal) {
+          setCompareOriginal(false);
+          return;
+        }
         var act = state.undoStack.pop();
         if (!act) return;
         fetch("./bridge/reset", {
@@ -366,6 +459,10 @@
       }
 
       function resetAll() {
+        if (state.comparingOriginal) {
+          state.comparingOriginal = false;
+          state.savedCompareDiffs = [];
+        }
         fetch("./bridge/reset", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -408,6 +505,13 @@
         dom.connBadge.textContent = state.framework.toUpperCase() + " 实时连接 · " + (state.windowTitle || "未命名") + " (" + Math.round(state.width) + "×" + Math.round(state.height) + " dip)";
         dom.btnOverlay.classList.toggle("active", state.overlayOn);
         dom.btnOverlay.textContent = state.overlayOn ? "✨ 桌面高亮框: 开" : "✨ 桌面高亮框: 关";
+        if (dom.btnCompare) {
+          dom.btnCompare.classList.toggle("active", state.comparingOriginal);
+          dom.btnCompare.textContent = state.comparingOriginal ? "👁 返回改后" : "👁 改前对比";
+        }
+        if (dom.compareBanner) {
+          dom.compareBanner.classList.toggle("hidden", !state.comparingOriginal);
+        }
         dom.btnUndo.disabled = state.undoStack.length === 0;
         var delCount = 0;
         for (var i = 0; i < state.nodes.length; i++) {
@@ -498,6 +602,16 @@
       }
 
       function renderProps() {
+        if (state.comparingOriginal) {
+          dom.pProps.innerHTML =
+            '<div class="card">' +
+            '  <strong style="color:#fbbf24;">正在查看改前原貌</strong>' +
+            '  <div class="label">真机窗口已临时还原至修改前的初始样式，属性编辑已锁定。点击下方按钮即可一键恢复所有改后调整。</div>' +
+            '  <button type="button" class="btn primary" id="lpExitCompare">恢复改后效果</button>' +
+            '</div>';
+          $("lpExitCompare").onclick = function () { setCompareOriginal(false); };
+          return;
+        }
         var n = findNode(state.selectedId);
         if (!n) {
           dom.pProps.innerHTML = '<div class="card"><div style="font-weight:700;">未选中控件</div><div class="label">请在左侧控件树或中间线框图点击一个控件，拖动滑块即可实时修改真机原生窗口。</div></div>';
@@ -659,6 +773,37 @@
           };
           return map[prop] || "";
         }
+        if (fw === "winforms") {
+          var wfmap = {
+            width: "ctrl.Width = " + val + ";",
+            height: "ctrl.Height = " + val + ";",
+            margin: "ctrl.Margin = new Padding(" + val + ");",
+            padding: "ctrl.Padding = new Padding(" + val + ");",
+            fontSize: "ctrl.Font = new Font(ctrl.Font.FontFamily, " + val + "f, ctrl.Font.Style);",
+            background: 'ctrl.BackColor = ColorTranslator.FromHtml("' + val + '");',
+            foreground: 'ctrl.ForeColor = ColorTranslator.FromHtml("' + val + '");',
+            text: 'ctrl.Text = "' + val + '";',
+            visibility: "ctrl.Visible = " + (String(val).toLowerCase() === "visible" ? "true" : "false") + ";",
+            opacity: "this.Opacity = " + val + ";"
+          };
+          return wfmap[prop] || "";
+        }
+        if (fw === "winui3") {
+          var uimap = {
+            cornerRadius: 'CornerRadius="' + val + '"',
+            margin: 'Margin="' + val + '"',
+            padding: 'Padding="' + val + '"',
+            opacity: 'Opacity="' + val + '"',
+            fontSize: 'FontSize="' + val + '"',
+            width: 'Width="' + val + '"',
+            height: 'Height="' + val + '"',
+            background: 'Background="' + val + '"',
+            foreground: 'Foreground="' + val + '"',
+            text: 'Text="' + val + '"',
+            visibility: 'Visibility="' + (String(val).toLowerCase() === "visible" ? "Visible" : "Collapsed") + '"'
+          };
+          return uimap[prop] || "";
+        }
         if (fw === "qt") {
           var qmap = {
             cornerRadius: "border-radius: " + val + "px;",
@@ -714,24 +859,70 @@
         return lines.join("\n");
       }
 
+      function renderDiffTableHtml() {
+        var list = state.comparingOriginal ? state.savedCompareDiffs : state.diffs;
+        if (!list || list.length === 0) {
+          return '<div class="label">当前尚未记录任何实时修改。拖动滑块后这里会生成改前/改后对比表。</div>';
+        }
+        var rows = [];
+        for (var i = 0; i < list.length; i++) {
+          var d = list[i];
+          var lbl = d.type + (d.name ? ("#" + d.name) : "") + " · " + d.prop;
+          rows.push(
+            '<div class="diff-item">' +
+            '<div class="row"><span class="mono" style="color:#cbd5e1;">' + escHtml(lbl) + '</span>' +
+            (state.comparingOriginal ? '' : '<button type="button" class="btn danger" style="padding:2px 7px;font-size:11px;" data-rb-id="' + escHtml(d.id) + '" data-rb-prop="' + escHtml(d.prop) + '">回滚</button>') +
+            '</div>' +
+            '<div class="diff-pair"><span class="diff-before">' + escHtml(d.orig) + '</span><span>→</span><span class="diff-after">' + escHtml(d.next) + '</span></div>' +
+            '</div>'
+          );
+        }
+        return rows.join("");
+      }
+
       function renderExport() {
         var md = exportPatch();
+        var view = state.exportView === "md" ? "md" : "table";
+        var count = (state.comparingOriginal ? state.savedCompareDiffs : state.diffs).length;
         dom.pExport.innerHTML = [
           '<div class="card">',
-          '  <div class="row"><strong style="color:#f8fafc;">实时热调改码单 (Markdown)</strong><span class="badge">' + state.diffs.length + ' 项</span></div>',
-          '  <div class="label">可直接复制发给 AI 落回 XAML / C# / PyQt / Tkinter 源码；记得完成后移除临时 Attach 一行。</div>',
-          '  <textarea id="leText" rows="16" readonly>' + escHtml(md) + '</textarea>',
+          '  <div class="row"><strong style="color:#f8fafc;">实时热调改码单</strong><span class="badge">' + count + ' 项</span></div>',
+          '  <div class="seg-tabs">',
+          '    <button type="button" class="btn' + (view === "table" ? " active" : "") + '" id="leTabTable">改前/改后对比表</button>',
+          '    <button type="button" class="btn' + (view === "md" ? " active" : "") + '" id="leTabMd">Markdown 原文</button>',
+          '  </div>',
+          view === "table"
+            ? ('  <div style="display:flex;flex-direction:column;gap:6px;max-height:330px;overflow-y:auto;">' + renderDiffTableHtml() + '</div>')
+            : ('  <textarea id="leText" rows="16" readonly>' + escHtml(md) + '</textarea>'),
           '  <button type="button" class="btn primary" id="leCopy">复制给 AI</button>',
           '</div>'
         ].join("");
+        $("leTabTable").onclick = function () { state.exportView = "table"; renderExport(); };
+        $("leTabMd").onclick = function () { state.exportView = "md"; renderExport(); };
+        dom.pExport.querySelectorAll("[data-rb-id]").forEach(function (btn) {
+          btn.onclick = function () {
+            var id = btn.getAttribute("data-rb-id");
+            var prop = btn.getAttribute("data-rb-prop");
+            fetch("./bridge/reset", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ id: id, prop: prop })
+            }).then(function () {
+              showToast("已回滚 " + prop);
+              return fetchTreeAndDiff();
+            });
+          };
+        });
         $("leCopy").onclick = function () {
           var text = exportPatch();
           if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(text).then(function () { showToast("已复制实时热调改码单"); });
           } else {
             var ta = $("leText");
-            ta.select();
-            try { document.execCommand("copy"); showToast("已复制改码单"); } catch (_) {}
+            if (ta) {
+              ta.select();
+              try { document.execCommand("copy"); showToast("已复制改码单"); } catch (_) {}
+            }
           }
         };
       }
@@ -761,6 +952,8 @@
         dom.connBadge = $("connBadge");
         dom.btnRefresh = $("btnRefresh");
         dom.btnOverlay = $("btnOverlay");
+        dom.btnCompare = $("btnCompare");
+        dom.compareBanner = $("compareBanner");
         dom.zoomFit = $("zoomFit");
         dom.zoom100 = $("zoom100");
         dom.zoom150 = $("zoom150");
@@ -785,6 +978,8 @@
           updateHeader();
           sendHighlight(state.overlayOn ? state.selectedId : "");
         };
+        dom.btnCompare.onclick = function () { setCompareOriginal(!state.comparingOriginal); };
+        dom.compareBanner.onclick = function () { setCompareOriginal(false); };
         dom.zoomFit.onclick = fitZoom;
         dom.zoom100.onclick = function () { applyZoom(1); };
         dom.zoom150.onclick = function () { applyZoom(1.5); };
@@ -809,12 +1004,13 @@
       }
 
       global.__AI_UI_TUNER__ = {
-        version: "1.2.0",
+        version: "1.3.0",
         mode: "live",
         open: function () { state.open = true; },
         close: function () { state.open = false; },
         toggle: function () { return state.open; },
         isOpen: function () { return !!state.open; },
+        setCompareOriginal: setCompareOriginal,
         exportPatch: exportPatch,
         resetAll: resetAll,
         undo: undo,
