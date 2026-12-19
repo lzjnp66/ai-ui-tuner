@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
@@ -21,17 +22,26 @@ namespace AiUiTuner
         private readonly TextBox _urlBox;
         private readonly TextBlock _statusText;
         private readonly Button _stopServerBtn;
+        private readonly Button _copyAnnotatedBtn;
         private readonly CheckBox _backdropCheck;
+        private readonly ComboBox _shellCombo;
 
         private StaticServer _staticServer;
         private DevServerRunner _devServer;
         private string _tunerScript;
         private string _currentProjectDir;
+        private string _currentStartCmd;
         private string _initialTarget;
         private string _pendingUrl;
         private bool _webReady;
         private bool _backdropOn;
+        private bool _isNativeMode;
         private string _initError;
+        private string _bootstrapScriptId;
+        private ShellPreset _shellPreset = ShellPreset.AutoWeb;
+        private bool _spaFallback = true;
+        private string _apiProxyPrefix = "/api";
+        private string _apiProxyTarget = "";
 
         private readonly Action<bool, string> _smokeCallback;
         private bool _smokeDone;
@@ -44,13 +54,13 @@ namespace AiUiTuner
         {
             _initialTarget = initialTarget;
             _smokeCallback = smokeCallback;
-            Title = "AI UI Tuner — 通用前端 UI 调参工作台";
-            MinWidth = 960;
-            MinHeight = 620;
+            Title = "AI UI Tuner v1.1.0 — 通用前端 & 原生桌面 UI 调参工作台";
+            MinWidth = 980;
+            MinHeight = 640;
 
             Rect area = SystemParameters.WorkArea;
-            Width = Math.Min(1340, Math.Max(MinWidth, area.Width - 20));
-            Height = Math.Min(820, Math.Max(MinHeight, area.Height - 20));
+            Width = Math.Min(1380, Math.Max(MinWidth, area.Width - 20));
+            Height = Math.Min(840, Math.Max(MinHeight, area.Height - 20));
             WindowStartupLocation = WindowStartupLocation.Manual;
             Left = area.Left + (area.Width - Width) / 2;
             Top = area.Top + (area.Height - Height) / 2;
@@ -80,29 +90,40 @@ namespace AiUiTuner
                 Background = new SolidColorBrush(Color.FromRgb(19, 26, 38)),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(40, 52, 72)),
                 BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(10, 8, 10, 8)
+                Padding = new Thickness(10, 7, 10, 7)
             };
 
             WrapPanel toolbar = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
 
             Button btnOpenFolder = MakeButton("📂 导入项目", true);
-            btnOpenFolder.ToolTip = "选择前端项目文件夹（支持 E:\\loom、penguin-wall2\\ui、dist 或 React/Vue 工程）";
+            btnOpenFolder.ToolTip = "支持静态页、dist、React/Vue(npm/pnpm/yarn/bun)、Python(Streamlit/Gradio/Flask/FastAPI)";
             btnOpenFolder.Click += delegate { PickFolder(); };
             toolbar.Children.Add(btnOpenFolder);
 
-            Button btnOpenFile = MakeButton("📄 打开 HTML", false);
-            btnOpenFile.Click += delegate { PickHtmlFile(); };
+            Button btnCaptureWin = MakeButton("🪟 抓桌面窗口", true);
+            btnCaptureWin.ToolTip = "抓取任意 Windows 原生窗口（WPF 灵动岛、PyQt、Tkinter、Flutter 等）或剪贴板截图并提取 UIA 控件树";
+            btnCaptureWin.Click += delegate { OpenWindowPicker(); };
+            toolbar.Children.Add(btnCaptureWin);
+
+            Button btnOpenFile = MakeButton("📄 HTML/PY", false);
+            btnOpenFile.ToolTip = "直接打开单个 .html 页面或 .py (Streamlit/Gradio/Flask) 文件";
+            btnOpenFile.Click += delegate { PickHtmlOrPyFile(); };
             toolbar.Children.Add(btnOpenFile);
 
             Button btnDemo = MakeButton("演示页", false);
             btnDemo.Click += delegate { OpenBundledDemo(); };
             toolbar.Children.Add(btnDemo);
 
+            Button btnLaunchCfg = MakeButton("⚙️ 启动/代理", false);
+            btnLaunchCfg.ToolTip = "自定义启动命令、SPA 路由回退及 /api 反向代理";
+            btnLaunchCfg.Click += delegate { OpenLaunchConfig(); };
+            toolbar.Children.Add(btnLaunchCfg);
+
             _urlBox = new TextBox
             {
-                Width = 260,
+                Width = 220,
                 Height = 28,
-                Margin = new Thickness(6, 2, 4, 2),
+                Margin = new Thickness(4, 2, 3, 2),
                 Padding = new Thickness(8, 4, 8, 4),
                 Background = new SolidColorBrush(Color.FromRgb(11, 15, 23)),
                 Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
@@ -119,6 +140,41 @@ namespace AiUiTuner
             Button btnGo = MakeButton("打开", false);
             btnGo.Click += delegate { NavigateUrl(_urlBox.Text); };
             toolbar.Children.Add(btnGo);
+
+            toolbar.Children.Add(MakeSeparator());
+
+            TextBlock shellLbl = new TextBlock
+            {
+                Text = "壳:",
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 2, 4, 2),
+                FontSize = 12
+            };
+            toolbar.Children.Add(shellLbl);
+
+            _shellCombo = new ComboBox
+            {
+                Width = 112,
+                Height = 28,
+                Margin = new Thickness(0, 2, 4, 2),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                FontSize = 12,
+                ToolTip = "切换跨端壳环境模拟垫片（切换后自动刷新当前页面）"
+            };
+            ShellPreset[] presets = BridgeShims.AllPresets();
+            for (int i = 0; i < presets.Length; i++)
+            {
+                ComboBoxItem item = new ComboBoxItem
+                {
+                    Content = BridgeShims.GetDisplayName(presets[i]),
+                    Tag = presets[i]
+                };
+                _shellCombo.Items.Add(item);
+            }
+            _shellCombo.SelectedIndex = 0;
+            _shellCombo.SelectionChanged += OnShellPresetChanged;
+            toolbar.Children.Add(_shellCombo);
 
             toolbar.Children.Add(MakeSeparator());
             Button vpFull = MakeButton("自适应", false);
@@ -139,7 +195,7 @@ namespace AiUiTuner
                 Content = "底图模拟",
                 Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8, 2, 6, 2)
+                Margin = new Thickness(6, 2, 4, 2)
             };
             _backdropCheck.Checked += delegate { _backdropOn = true; ApplyBackdropSimulation(); };
             _backdropCheck.Unchecked += delegate { _backdropOn = false; ApplyBackdropSimulation(); };
@@ -158,6 +214,11 @@ namespace AiUiTuner
             Button btnSavePatch = MakeButton("💾 存改码单", false);
             btnSavePatch.Click += delegate { SavePatchToFile(); };
             toolbar.Children.Add(btnSavePatch);
+
+            _copyAnnotatedBtn = MakeButton("🖼️ 复制标注图", false);
+            _copyAnnotatedBtn.Visibility = Visibility.Collapsed;
+            _copyAnnotatedBtn.Click += delegate { CopyAnnotatedImageToClipboard(); };
+            toolbar.Children.Add(_copyAnnotatedBtn);
 
             _stopServerBtn = MakeButton("⏹ 停服务", false);
             _stopServerBtn.Visibility = Visibility.Collapsed;
@@ -260,8 +321,8 @@ namespace AiUiTuner
             {
                 Content = text,
                 Height = 28,
-                Margin = new Thickness(3, 2, 3, 2),
-                Padding = new Thickness(10, 0, 10, 0),
+                Margin = new Thickness(2, 2, 2, 2),
+                Padding = new Thickness(9, 0, 9, 0),
                 Cursor = Cursors.Hand,
                 FontSize = 12,
                 BorderThickness = new Thickness(1)
@@ -288,7 +349,7 @@ namespace AiUiTuner
             {
                 Width = 1,
                 Height = 18,
-                Margin = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(5, 2, 5, 2),
                 Background = new SolidColorBrush(Color.FromRgb(51, 65, 85))
             };
         }
@@ -313,26 +374,39 @@ namespace AiUiTuner
             return "";
         }
 
-        private static string BuildBootstrapScript(string tunerScript)
+        private async void OnShellPresetChanged(object sender, SelectionChangedEventArgs e)
         {
-            // Mask window.chrome.webview so WebView2-hosted apps (e.g. Loom / penguin-wall2)
-            // enter standalone preview/mock mode instead of waiting forever for a C# backend host.
-            string shim =
-                "(function(){\n" +
-                "  try{\n" +
-                "    if(window.chrome && window.chrome.webview){\n" +
-                "      try{ Object.defineProperty(window.chrome,'webview',{value:undefined,configurable:true}); }catch(_){}\n" +
-                "      if(window.chrome && window.chrome.webview){\n" +
-                "        var cloned={};\n" +
-                "        var ks=Object.keys(window.chrome);\n" +
-                "        for(var i=0;i<ks.length;i++){ if(ks[i]!=='webview') cloned[ks[i]]=window.chrome[ks[i]]; }\n" +
-                "        try{ Object.defineProperty(window,'chrome',{value:cloned,configurable:true}); }catch(_){ try{ window.chrome=cloned; }catch(__){} }\n" +
-                "      }\n" +
-                "    }\n" +
-                "  }catch(_){}\n" +
-                "})();\n" +
-                "window.__AI_UI_TUNER_AUTO_OPEN__ = true;\n";
-            return shim + (tunerScript ?? "");
+            ComboBoxItem item = _shellCombo.SelectedItem as ComboBoxItem;
+            if (item == null || !(item.Tag is ShellPreset)) return;
+            _shellPreset = (ShellPreset)item.Tag;
+            if (!_webReady || _web.CoreWebView2 == null) return;
+
+            try
+            {
+                await InstallBootstrapScriptAsync();
+                if (!_isNativeMode)
+                {
+                    SetStatus("已切换壳环境为「" + BridgeShims.GetDisplayName(_shellPreset) + "」，正在重新加载页面…");
+                    _web.CoreWebView2.Reload();
+                }
+            }
+            catch (Exception ex)
+            {
+                SetStatus("切换壳环境失败：" + ex.Message);
+            }
+        }
+
+        private async System.Threading.Tasks.Task InstallBootstrapScriptAsync()
+        {
+            if (_web.CoreWebView2 == null) return;
+            if (!string.IsNullOrEmpty(_bootstrapScriptId))
+            {
+                try { _web.CoreWebView2.RemoveScriptToExecuteOnDocumentCreated(_bootstrapScriptId); } catch { }
+                _bootstrapScriptId = null;
+            }
+            string script = LoadTunerScript();
+            string bootstrap = BridgeShims.BuildBootstrapScript(script, _shellPreset);
+            _bootstrapScriptId = await _web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(bootstrap);
         }
 
         private async void InitWebViewAsync()
@@ -343,16 +417,12 @@ namespace AiUiTuner
                 CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, udf, null);
                 await _web.EnsureCoreWebView2Async(env);
 
-                string script = LoadTunerScript();
-                if (!string.IsNullOrEmpty(script))
-                {
-                    await _web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(BuildBootstrapScript(script));
-                }
+                await InstallBootstrapScriptAsync();
 
                 _web.CoreWebView2.NavigationCompleted += OnNavigationCompleted;
                 _webReady = true;
                 _initError = null;
-                SetStatus("就绪：支持直接拖入项目文件夹 / HTML 文件（如 E:\\loom），或输入 localhost URL");
+                SetStatus("就绪：支持拖入 Web/Python 项目、HTML 文件，或点「🪟 抓桌面窗口」直接调 Loom 灵动岛等原生软件");
 
                 if (!string.IsNullOrEmpty(_pendingUrl))
                 {
@@ -395,16 +465,27 @@ namespace AiUiTuner
                 {
                     _urlBox.Text = url;
                 }
-                string check = await _web.CoreWebView2.ExecuteScriptAsync("typeof window.__AI_UI_TUNER__");
-                if (check == "\"undefined\"")
+
+                bool nativeRoute = !string.IsNullOrEmpty(url) && url.IndexOf("/__ai_ui_tuner_native/", StringComparison.OrdinalIgnoreCase) >= 0;
+                string nativeFlag = await _web.CoreWebView2.ExecuteScriptAsync("window.__AI_UI_TUNER_NATIVE_MODE__ === true");
+                _isNativeMode = nativeRoute || nativeFlag == "true";
+                _copyAnnotatedBtn.Visibility = _isNativeMode ? Visibility.Visible : Visibility.Collapsed;
+
+                if (!_isNativeMode)
                 {
-                    string script = LoadTunerScript();
-                    if (!string.IsNullOrEmpty(script))
+                    string check = await _web.CoreWebView2.ExecuteScriptAsync("typeof window.__AI_UI_TUNER__");
+                    if (check == "\"undefined\"")
                     {
-                        await _web.CoreWebView2.ExecuteScriptAsync(BuildBootstrapScript(script));
+                        string script = LoadTunerScript();
+                        await _web.CoreWebView2.ExecuteScriptAsync(BridgeShims.BuildBootstrapScript(script, _shellPreset));
+                    }
+                    if (_backdropOn) ApplyBackdropSimulation();
+                    if (_shellPreset == ShellPreset.AutoWeb)
+                    {
+                        CheckShimHintAsync();
                     }
                 }
-                if (_backdropOn) ApplyBackdropSimulation();
+
                 if (_smokeCallback != null && !_smokeDone)
                 {
                     StartSmokePoll();
@@ -413,6 +494,23 @@ namespace AiUiTuner
             catch (Exception ex)
             {
                 FinishSmoke(false, "NavigationCompleted error: " + ex.Message);
+            }
+        }
+
+        private async void CheckShimHintAsync()
+        {
+            try
+            {
+                string raw = await _web.CoreWebView2.ExecuteScriptAsync("window.__AI_UI_TUNER_SHIM_HINT__ || ''");
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                string hint = ser.Deserialize<string>(raw) ?? "";
+                if (!string.IsNullOrEmpty(hint))
+                {
+                    SetStatus(hint);
+                }
+            }
+            catch
+            {
             }
         }
 
@@ -484,6 +582,21 @@ namespace AiUiTuner
             return false;
         }
 
+        private void EnsureStaticServer(string rootDir)
+        {
+            if (_staticServer == null)
+            {
+                _staticServer = new StaticServer(rootDir);
+            }
+            else if (!string.IsNullOrEmpty(rootDir) && Directory.Exists(rootDir))
+            {
+                _staticServer.SetRoot(rootDir);
+            }
+            _staticServer.EnableSpaFallback = _spaFallback;
+            _staticServer.ApiProxyPrefix = _apiProxyPrefix;
+            _staticServer.ApiProxyTarget = _apiProxyTarget;
+        }
+
         private void OpenBundledDemo()
         {
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -500,8 +613,89 @@ namespace AiUiTuner
             {
                 _web.CoreWebView2.NavigateToString(
                     "<html><body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0f17;color:#e2e8f0;font-family:sans-serif;'>" +
-                    "<div style='text-align:center'><h2>将项目文件夹或 HTML 文件拖放到此窗口</h2><p style='color:#94a3b8'>或点击上方「导入项目」/ 输入 localhost 地址</p></div>" +
+                    "<div style='text-align:center'><h2>将项目文件夹 / HTML / Python 文件拖放到此窗口</h2><p style='color:#94a3b8'>或点击上方「🪟 抓桌面窗口」调整任意原生桌面 UI</p></div>" +
                     "</body></html>");
+            }
+        }
+
+        private void OpenWindowPicker()
+        {
+            WindowPickerDialog dlg = new WindowPickerDialog(this);
+            bool? ok = dlg.ShowDialog();
+            if (ok != true) return;
+
+            try
+            {
+                string summary;
+                byte[] payloadBytes;
+                if (dlg.ResultMode == PickerResultMode.WindowHandle)
+                {
+                    payloadBytes = NativeWindowCapture.CaptureWindowToJson(dlg.SelectedHwnd, this, out summary);
+                }
+                else if (dlg.ResultMode == PickerResultMode.BitmapImage && dlg.SelectedBitmap != null)
+                {
+                    using (dlg.SelectedBitmap)
+                    {
+                        payloadBytes = NativeWindowCapture.BuildFromBitmapToJson(dlg.SelectedBitmap, dlg.SelectedImageTitle, out summary);
+                    }
+                }
+                else
+                {
+                    return;
+                }
+
+                StopDevServer();
+                EnsureStaticServer(null);
+                _staticServer.SetNativeCapturePayload(payloadBytes);
+                _isNativeMode = true;
+                _copyAnnotatedBtn.Visibility = Visibility.Visible;
+                SetStatus(summary);
+                NavigateUrl(_staticServer.NativeTunerUrl);
+            }
+            catch (Exception ex)
+            {
+                SetStatus("抓取窗口失败：" + ex.Message);
+            }
+        }
+
+        private void OpenLaunchConfig()
+        {
+            LaunchConfigDialog dlg = new LaunchConfigDialog(
+                this,
+                _currentProjectDir,
+                _currentStartCmd,
+                _apiProxyPrefix,
+                _apiProxyTarget,
+                _spaFallback);
+
+            if (dlg.ShowDialog() != true) return;
+
+            _apiProxyPrefix = dlg.ApiProxyPrefix;
+            _apiProxyTarget = dlg.ApiProxyTarget;
+            _spaFallback = dlg.EnableSpaFallback;
+            if (_staticServer != null)
+            {
+                _staticServer.ApiProxyPrefix = _apiProxyPrefix;
+                _staticServer.ApiProxyTarget = _apiProxyTarget;
+                _staticServer.EnableSpaFallback = _spaFallback;
+            }
+
+            if (dlg.Action == LaunchDialogAction.StartCustomCommand)
+            {
+                _currentProjectDir = dlg.WorkDir;
+                _currentStartCmd = dlg.CustomCommand;
+                StartDevCommand(dlg.WorkDir, dlg.CustomCommand);
+            }
+            else if (dlg.Action == LaunchDialogAction.ApplyStaticOptions)
+            {
+                string proxyInfo = string.IsNullOrEmpty(_apiProxyTarget)
+                    ? "已关闭 API 代理"
+                    : ("API 代理 " + _apiProxyPrefix + " -> " + _apiProxyTarget);
+                SetStatus("静态服务设置已更新：SPA 回退=" + (_spaFallback ? "开" : "关") + " · " + proxyInfo);
+                if (_webReady && _web.CoreWebView2 != null && !_isNativeMode)
+                {
+                    _web.CoreWebView2.Reload();
+                }
             }
         }
 
@@ -509,7 +703,7 @@ namespace AiUiTuner
         {
             using (WinForms.FolderBrowserDialog dlg = new WinForms.FolderBrowserDialog())
             {
-                dlg.Description = "选择前端项目文件夹（支持 E:\\loom、penguin-wall2\\ui、dist 或 React/Vue 工程）";
+                dlg.Description = "选择前端或 Python Web 项目文件夹（支持 HTML、dist、React/Vue、Gradio/Streamlit 等）";
                 if (!string.IsNullOrEmpty(_currentProjectDir) && Directory.Exists(_currentProjectDir))
                 {
                     dlg.SelectedPath = _currentProjectDir;
@@ -521,11 +715,11 @@ namespace AiUiTuner
             }
         }
 
-        private void PickHtmlFile()
+        private void PickHtmlOrPyFile()
         {
             using (WinForms.OpenFileDialog dlg = new WinForms.OpenFileDialog())
             {
-                dlg.Filter = "HTML 页面 (*.html;*.htm)|*.html;*.htm|所有文件 (*.*)|*.*";
+                dlg.Filter = "HTML / Python UI (*.html;*.htm;*.py)|*.html;*.htm;*.py|所有文件 (*.*)|*.*";
                 if (dlg.ShowDialog() == WinForms.DialogResult.OK)
                 {
                     ImportPath(dlg.FileName);
@@ -539,7 +733,7 @@ namespace AiUiTuner
             DetectedProject proj = ProjectDetector.Detect(path);
             if (proj.Mode == ProjectMode.Unknown)
             {
-                SetStatus("未能识别为前端项目：" + path + "（目录中未找到 index.html 或含 dev 脚本的 package.json）");
+                SetStatus("未能识别为 Web/Python 前端项目：" + path + "（可用「⚙️ 启动/代理」自定义命令，或用「🪟 抓桌面窗口」抓取其原生界面）");
                 return;
             }
 
@@ -548,16 +742,9 @@ namespace AiUiTuner
             if (proj.Mode == ProjectMode.StaticDir || proj.Mode == ProjectMode.HtmlFile)
             {
                 StopDevServer();
-                if (_staticServer == null)
-                {
-                    _staticServer = new StaticServer(proj.RootDir);
-                }
-                else
-                {
-                    _staticServer.SetRoot(proj.RootDir);
-                }
+                EnsureStaticServer(proj.RootDir);
                 string url = _staticServer.BaseUrl + proj.EntryPath;
-                SetStatus("已挂载本地项目：" + proj.RootDir + " -> " + url + "（提示：点工作台顶部「正常操作」或按住 Alt 可点击页内导航）");
+                SetStatus("已挂载本地项目：" + proj.RootDir + " -> " + url + "（SPA 回退=" + (_spaFallback ? "开" : "关") + "）");
                 NavigateUrl(url);
                 return;
             }
@@ -566,14 +753,23 @@ namespace AiUiTuner
             {
                 if (!proj.HasNodeModules)
                 {
-                    SetStatus("检测到前端工程但缺少 node_modules，请先在项目目录执行 npm install：" + proj.RootDir);
+                    SetStatus("检测到前端工程（" + proj.FrameworkHint + "）但缺少 node_modules，请先安装依赖或在「⚙️ 启动/代理」手动启动：" + proj.RootDir);
                     return;
                 }
-                StartDevServer(proj.RootDir, proj.DevScript);
+                _currentStartCmd = proj.StartCommand;
+                StartDevCommand(proj.RootDir, proj.StartCommand);
+                return;
+            }
+
+            if (proj.Mode == ProjectMode.PythonApp)
+            {
+                _currentStartCmd = proj.StartCommand;
+                SetStatus("识别到 Python Web UI（" + proj.FrameworkHint + "），正在启动：" + proj.StartCommand);
+                StartDevCommand(proj.RootDir, proj.StartCommand);
             }
         }
 
-        private void StartDevServer(string dir, string scriptName)
+        private void StartDevCommand(string dir, string commandLine)
         {
             StopDevServer();
             _devServer = new DevServerRunner();
@@ -599,8 +795,8 @@ namespace AiUiTuner
             };
 
             _stopServerBtn.Visibility = Visibility.Visible;
-            SetStatus("正在启动 npm run " + scriptName + " (" + dir + ") ...");
-            _devServer.Start(dir, scriptName);
+            SetStatus("正在启动 " + commandLine + " (" + dir + ") ...");
+            _devServer.StartCommand(dir, commandLine);
         }
 
         private void StopDevServer()
@@ -653,7 +849,7 @@ namespace AiUiTuner
 
         private async void ApplyBackdropSimulation()
         {
-            if (!EnsureWebReady()) return;
+            if (!EnsureWebReady() || _isNativeMode) return;
             string js = _backdropOn
                 ? "(function(){var s=document.getElementById('ai-tuner-backdrop-sim');if(!s){s=document.createElement('style');s.id='ai-tuner-backdrop-sim';s.textContent='html,body{background:radial-gradient(60% 50% at 20% 20%,rgba(34,211,238,0.45),transparent 65%),radial-gradient(60% 55% at 82% 72%,rgba(99,102,241,0.48),transparent 68%),#07101f!important;}';document.head.appendChild(s);}})();"
                 : "(function(){var s=document.getElementById('ai-tuner-backdrop-sim');if(s)s.remove();})();";
@@ -663,6 +859,11 @@ namespace AiUiTuner
         private async void ToggleTuner()
         {
             if (!EnsureWebReady()) return;
+            if (_isNativeMode)
+            {
+                SetStatus("当前处于原生桌面窗口批注模式（直接在画布上点选 UIA 控件或自由框选即可）");
+                return;
+            }
             try
             {
                 string res = await _web.CoreWebView2.ExecuteScriptAsync("window.__AI_UI_TUNER__ ? String(window.__AI_UI_TUNER__.toggle()) : 'missing'");
@@ -671,7 +872,7 @@ namespace AiUiTuner
                     string script = LoadTunerScript();
                     if (!string.IsNullOrEmpty(script))
                     {
-                        await _web.CoreWebView2.ExecuteScriptAsync(BuildBootstrapScript(script));
+                        await _web.CoreWebView2.ExecuteScriptAsync(BridgeShims.BuildBootstrapScript(script, _shellPreset));
                     }
                 }
             }
@@ -681,13 +882,22 @@ namespace AiUiTuner
             }
         }
 
-        private async System.Threading.Tasks.Task<string> FetchExportPatchAsync()
+        private async System.Threading.Tasks.Task<string> FetchExportPatchAsync(string imageFileName)
         {
             if (!EnsureWebReady()) return "";
             try
             {
-                string raw = await _web.CoreWebView2.ExecuteScriptAsync(
-                    "window.__AI_UI_TUNER__ ? window.__AI_UI_TUNER__.exportPatch() : ''");
+                string js;
+                if (!string.IsNullOrEmpty(imageFileName) && _isNativeMode)
+                {
+                    JavaScriptSerializer serArg = new JavaScriptSerializer();
+                    js = "window.__AI_UI_TUNER__ ? window.__AI_UI_TUNER__.exportPatch(" + serArg.Serialize(imageFileName) + ") : ''";
+                }
+                else
+                {
+                    js = "window.__AI_UI_TUNER__ ? window.__AI_UI_TUNER__.exportPatch() : ''";
+                }
+                string raw = await _web.CoreWebView2.ExecuteScriptAsync(js);
                 JavaScriptSerializer ser = new JavaScriptSerializer();
                 return ser.Deserialize<string>(raw) ?? "";
             }
@@ -697,26 +907,74 @@ namespace AiUiTuner
             }
         }
 
+        private async System.Threading.Tasks.Task<byte[]> FetchAnnotatedPngBytesAsync()
+        {
+            if (!EnsureWebReady() || !_isNativeMode) return null;
+            try
+            {
+                string raw = await _web.CoreWebView2.ExecuteScriptAsync(
+                    "window.__AI_UI_TUNER__ && window.__AI_UI_TUNER__.exportAnnotatedPng ? window.__AI_UI_TUNER__.exportAnnotatedPng() : ''");
+                JavaScriptSerializer ser = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
+                string dataUrl = ser.Deserialize<string>(raw) ?? "";
+                int comma = dataUrl.IndexOf(',');
+                if (comma < 0) return null;
+                return Convert.FromBase64String(dataUrl.Substring(comma + 1));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private async void CopyAnnotatedImageToClipboard()
+        {
+            byte[] png = await FetchAnnotatedPngBytesAsync();
+            if (png == null || png.Length == 0)
+            {
+                SetStatus("无法生成标注图，请确认已加载原生窗口截图");
+                return;
+            }
+            try
+            {
+                using (MemoryStream ms = new MemoryStream(png))
+                {
+                    BitmapImage bi = new BitmapImage();
+                    bi.BeginInit();
+                    bi.CacheOption = BitmapCacheOption.OnLoad;
+                    bi.StreamSource = ms;
+                    bi.EndInit();
+                    bi.Freeze();
+                    Clipboard.SetImage(bi);
+                }
+                SetStatus("已复制带编号标注截图到剪贴板，可直接粘贴到对话里给 AI 看");
+            }
+            catch (Exception ex)
+            {
+                SetStatus("复制标注图失败：" + ex.Message);
+            }
+        }
+
         private async void CopyPatchToClipboard()
         {
-            string patch = await FetchExportPatchAsync();
+            string patch = await FetchExportPatchAsync(null);
             if (string.IsNullOrEmpty(patch))
             {
                 SetStatus("当前页面尚未加载调参台或暂无可导出内容");
                 return;
             }
             Clipboard.SetText(patch);
-            SetStatus("已复制 AI 精准改码单到剪贴板，直接粘贴给 AI 即可");
+            if (_isNativeMode)
+            {
+                SetStatus("已复制原生 UI 改码单到剪贴板（可再点「🖼️ 复制标注图」或「💾 存改码单」一起导出图片）");
+            }
+            else
+            {
+                SetStatus("已复制 AI 精准改码单到剪贴板，直接粘贴给 AI 即可");
+            }
         }
 
         private async void SavePatchToFile()
         {
-            string patch = await FetchExportPatchAsync();
-            if (string.IsNullOrEmpty(patch))
-            {
-                SetStatus("当前没有可保存的改码单");
-                return;
-            }
             using (WinForms.SaveFileDialog dlg = new WinForms.SaveFileDialog())
             {
                 dlg.FileName = "ui-patch.md";
@@ -725,11 +983,39 @@ namespace AiUiTuner
                 {
                     dlg.InitialDirectory = _currentProjectDir;
                 }
-                if (dlg.ShowDialog() == WinForms.DialogResult.OK)
+                if (dlg.ShowDialog() != WinForms.DialogResult.OK) return;
+
+                string mdPath = dlg.FileName;
+                string imgFileName = null;
+                string imgPath = null;
+                if (_isNativeMode)
                 {
-                    File.WriteAllText(dlg.FileName, patch, Encoding.UTF8);
-                    SetStatus("已保存改码单至：" + dlg.FileName);
+                    string dir = Path.GetDirectoryName(mdPath);
+                    string stem = Path.GetFileNameWithoutExtension(mdPath);
+                    imgFileName = stem + "-annotated.png";
+                    imgPath = Path.Combine(dir, imgFileName);
                 }
+
+                string patch = await FetchExportPatchAsync(imgFileName);
+                if (string.IsNullOrEmpty(patch))
+                {
+                    SetStatus("当前没有可保存的改码单");
+                    return;
+                }
+
+                File.WriteAllText(mdPath, patch, Encoding.UTF8);
+
+                if (_isNativeMode && !string.IsNullOrEmpty(imgPath))
+                {
+                    byte[] png = await FetchAnnotatedPngBytesAsync();
+                    if (png != null && png.Length > 0)
+                    {
+                        File.WriteAllBytes(imgPath, png);
+                        SetStatus("已双文件导出：" + mdPath + " + " + imgPath);
+                        return;
+                    }
+                }
+                SetStatus("已保存改码单至：" + mdPath);
             }
         }
 

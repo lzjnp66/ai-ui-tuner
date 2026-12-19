@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -14,7 +15,8 @@ namespace AiUiTuner
         Unknown,
         StaticDir,
         HtmlFile,
-        DevServer
+        DevServer,
+        PythonApp
     }
 
     internal sealed class DetectedProject
@@ -23,16 +25,24 @@ namespace AiUiTuner
         public string RootDir;
         public string EntryPath;
         public string DevScript;
+        public string StartCommand;
+        public string FrameworkHint;
         public bool HasNodeModules;
     }
 
     internal static class ProjectDetector
     {
+        private static readonly string[] ScriptPriorities = new string[] { "dev", "start", "serve", "preview", "web" };
+        private static readonly string[] StaticSubDirs = new string[] { "ui", "dist", "build", "out", "public", "www", "web", "demo", "static" };
+        private static readonly string[] PythonEntries = new string[] { "streamlit_app.py", "webui.py", "app.py", "ui.py", "main.py", "server.py" };
+
         public static DetectedProject Detect(string inputPath)
         {
             DetectedProject res = new DetectedProject();
             res.Mode = ProjectMode.Unknown;
             res.EntryPath = "/";
+            res.StartCommand = "";
+            res.FrameworkHint = "";
 
             if (string.IsNullOrEmpty(inputPath)) return res;
             string full = Path.GetFullPath(inputPath);
@@ -45,6 +55,11 @@ namespace AiUiTuner
                     res.Mode = ProjectMode.HtmlFile;
                     res.RootDir = Path.GetDirectoryName(full);
                     res.EntryPath = "/" + Uri.EscapeDataString(Path.GetFileName(full));
+                    res.FrameworkHint = "html";
+                }
+                else if (ext == ".py")
+                {
+                    return BuildPythonProject(Path.GetDirectoryName(full), full);
                 }
                 return res;
             }
@@ -53,7 +68,8 @@ namespace AiUiTuner
 
             string pkgPath = Path.Combine(full, "package.json");
             string devScript = ReadDevScript(pkgPath);
-            bool hasModules = Directory.Exists(Path.Combine(full, "node_modules"));
+            string pm = DetectPackageManager(full);
+            bool hasModules = HasNodeModules(full, pm);
 
             if (!string.IsNullOrEmpty(devScript) && hasModules)
             {
@@ -61,6 +77,8 @@ namespace AiUiTuner
                 res.RootDir = full;
                 res.DevScript = devScript;
                 res.HasNodeModules = true;
+                res.StartCommand = pm + " run " + devScript;
+                res.FrameworkHint = pm + ":" + devScript;
                 return res;
             }
 
@@ -69,18 +87,19 @@ namespace AiUiTuner
                 res.Mode = ProjectMode.StaticDir;
                 res.RootDir = full;
                 res.EntryPath = "/";
+                res.FrameworkHint = "static";
                 return res;
             }
 
-            string[] subCandidates = new string[] { "ui", "dist", "build", "demo", "public" };
-            for (int i = 0; i < subCandidates.Length; i++)
+            for (int i = 0; i < StaticSubDirs.Length; i++)
             {
-                string subDir = Path.Combine(full, subCandidates[i]);
+                string subDir = Path.Combine(full, StaticSubDirs[i]);
                 if (File.Exists(Path.Combine(subDir, "index.html")))
                 {
                     res.Mode = ProjectMode.StaticDir;
                     res.RootDir = subDir;
                     res.EntryPath = "/";
+                    res.FrameworkHint = "static:" + StaticSubDirs[i];
                     return res;
                 }
             }
@@ -91,7 +110,19 @@ namespace AiUiTuner
                 res.RootDir = full;
                 res.DevScript = devScript;
                 res.HasNodeModules = false;
+                res.StartCommand = pm + " run " + devScript;
+                res.FrameworkHint = pm + ":" + devScript;
                 return res;
+            }
+
+            for (int p = 0; p < PythonEntries.Length; p++)
+            {
+                string candidate = Path.Combine(full, PythonEntries[p]);
+                if (File.Exists(candidate))
+                {
+                    DetectedProject pyProj = BuildPythonProject(full, candidate);
+                    if (pyProj.Mode == ProjectMode.PythonApp) return pyProj;
+                }
             }
 
             string[] htmlFiles = Directory.GetFiles(full, "*.html", SearchOption.TopDirectoryOnly);
@@ -101,10 +132,34 @@ namespace AiUiTuner
                 res.Mode = ProjectMode.HtmlFile;
                 res.RootDir = full;
                 res.EntryPath = "/" + Uri.EscapeDataString(Path.GetFileName(htmlFiles[0]));
+                res.FrameworkHint = "html";
                 return res;
             }
 
             return res;
+        }
+
+        private static string DetectPackageManager(string dir)
+        {
+            string cur = dir;
+            for (int level = 0; level < 2 && !string.IsNullOrEmpty(cur); level++)
+            {
+                if (File.Exists(Path.Combine(cur, "pnpm-lock.yaml"))) return "pnpm";
+                if (File.Exists(Path.Combine(cur, "yarn.lock"))) return "yarn";
+                if (File.Exists(Path.Combine(cur, "bun.lockb")) || File.Exists(Path.Combine(cur, "bun.lock"))) return "bun";
+                DirectoryInfo parent = Directory.GetParent(cur);
+                cur = parent != null ? parent.FullName : null;
+            }
+            return "npm";
+        }
+
+        private static bool HasNodeModules(string dir, string pm)
+        {
+            if (Directory.Exists(Path.Combine(dir, "node_modules"))) return true;
+            DirectoryInfo parent = Directory.GetParent(dir);
+            if (parent != null && Directory.Exists(Path.Combine(parent.FullName, "node_modules"))) return true;
+            if (pm == "bun" && (File.Exists(Path.Combine(dir, "bun.lockb")) || File.Exists(Path.Combine(dir, "bun.lock")))) return true;
+            return false;
         }
 
         private static string ReadDevScript(string pkgPath)
@@ -118,13 +173,109 @@ namespace AiUiTuner
                 if (obj == null || !obj.ContainsKey("scripts")) return null;
                 Dictionary<string, object> scripts = obj["scripts"] as Dictionary<string, object>;
                 if (scripts == null) return null;
-                if (scripts.ContainsKey("dev") && scripts["dev"] != null) return "dev";
-                if (scripts.ContainsKey("start") && scripts["start"] != null) return "start";
+                for (int i = 0; i < ScriptPriorities.Length; i++)
+                {
+                    string key = ScriptPriorities[i];
+                    if (scripts.ContainsKey(key) && scripts[key] != null) return key;
+                }
             }
             catch
             {
             }
             return null;
+        }
+
+        private static DetectedProject BuildPythonProject(string dir, string entryFile)
+        {
+            DetectedProject res = new DetectedProject();
+            res.Mode = ProjectMode.Unknown;
+            res.RootDir = dir;
+            res.EntryPath = "/";
+
+            string source = ReadHeadUtf8(entryFile, 8192);
+            string reqs = ReadHeadUtf8(Path.Combine(dir, "requirements.txt"), 4096);
+            string lower = (source + "\n" + reqs).ToLowerInvariant();
+            string py = ResolvePythonExe(dir);
+            string fileName = Path.GetFileName(entryFile);
+            string stem = Path.GetFileNameWithoutExtension(entryFile);
+
+            bool hasStreamlit = lower.Contains("streamlit");
+            bool hasGradio = lower.Contains("gradio");
+            bool hasNiceGui = lower.Contains("nicegui");
+            bool hasFlask = lower.Contains("flask");
+            bool hasDash = lower.Contains("dash");
+            bool hasFastApi = lower.Contains("fastapi");
+            bool hasUvicorn = lower.Contains("uvicorn");
+            bool hasMainGuard = source.Contains("if __name__");
+
+            if (!hasStreamlit && !hasGradio && !hasNiceGui && !hasFlask && !hasDash && !hasFastApi && !hasUvicorn)
+            {
+                return res;
+            }
+
+            res.Mode = ProjectMode.PythonApp;
+            res.EntryPath = "/" + fileName;
+
+            if (hasStreamlit)
+            {
+                res.FrameworkHint = "streamlit";
+                res.StartCommand = QuoteIfNeeded(py) + " -m streamlit run " + QuoteIfNeeded(fileName) + " --server.headless true";
+            }
+            else if (hasFastApi && !hasMainGuard && !source.Contains("uvicorn.run"))
+            {
+                res.FrameworkHint = "fastapi";
+                res.StartCommand = QuoteIfNeeded(py) + " -m uvicorn " + stem + ":app --host 127.0.0.1 --port 8000";
+            }
+            else
+            {
+                if (hasGradio) res.FrameworkHint = "gradio";
+                else if (hasNiceGui) res.FrameworkHint = "nicegui";
+                else if (hasFlask) res.FrameworkHint = "flask";
+                else if (hasDash) res.FrameworkHint = "dash";
+                else if (hasFastApi) res.FrameworkHint = "fastapi";
+                else res.FrameworkHint = "python-web";
+                res.StartCommand = QuoteIfNeeded(py) + " " + QuoteIfNeeded(fileName);
+            }
+
+            return res;
+        }
+
+        private static string ResolvePythonExe(string dir)
+        {
+            string c1 = Path.Combine(dir, ".venv", "Scripts", "python.exe");
+            if (File.Exists(c1)) return c1;
+            string c2 = Path.Combine(dir, "venv", "Scripts", "python.exe");
+            if (File.Exists(c2)) return c2;
+            return "python";
+        }
+
+        private static string QuoteIfNeeded(string arg)
+        {
+            if (string.IsNullOrEmpty(arg)) return "\"\"";
+            if (arg.IndexOf(' ') >= 0 && !arg.StartsWith("\""))
+            {
+                return "\"" + arg + "\"";
+            }
+            return arg;
+        }
+
+        private static string ReadHeadUtf8(string path, int maxBytes)
+        {
+            if (!File.Exists(path)) return "";
+            try
+            {
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    int len = (int)Math.Min(maxBytes, fs.Length);
+                    byte[] buf = new byte[len];
+                    int read = fs.Read(buf, 0, len);
+                    return Encoding.UTF8.GetString(buf, 0, read);
+                }
+            }
+            catch
+            {
+                return "";
+            }
         }
     }
 
@@ -133,17 +284,29 @@ namespace AiUiTuner
         private static readonly Dictionary<string, string> MimeTypes = CreateMimeMap();
 
         private string _rootDir;
+        private byte[] _nativePayloadJson;
         private readonly TcpListener _listener;
         private readonly Thread _acceptThread;
         private volatile bool _running;
+
         public int Port { get; private set; }
+        public bool EnableSpaFallback { get; set; }
+        public string ApiProxyPrefix { get; set; }
+        public string ApiProxyTarget { get; set; }
 
         public StaticServer(string rootDir)
         {
-            _rootDir = Path.GetFullPath(rootDir);
-            if (!_rootDir.EndsWith(Path.DirectorySeparatorChar.ToString()))
+            EnableSpaFallback = true;
+            ApiProxyPrefix = "/api";
+            ApiProxyTarget = "";
+
+            if (!string.IsNullOrEmpty(rootDir) && Directory.Exists(rootDir))
             {
-                _rootDir += Path.DirectorySeparatorChar;
+                SetRoot(rootDir);
+            }
+            else
+            {
+                SetRoot(AppDomain.CurrentDomain.BaseDirectory);
             }
 
             _listener = new TcpListener(IPAddress.Loopback, 0);
@@ -161,6 +324,11 @@ namespace AiUiTuner
             get { return "http://127.0.0.1:" + Port; }
         }
 
+        public string NativeTunerUrl
+        {
+            get { return BaseUrl + "/__ai_ui_tuner_native/index.html"; }
+        }
+
         public void SetRoot(string rootDir)
         {
             string full = Path.GetFullPath(rootDir);
@@ -169,6 +337,11 @@ namespace AiUiTuner
                 full += Path.DirectorySeparatorChar;
             }
             _rootDir = full;
+        }
+
+        public void SetNativeCapturePayload(byte[] jsonUtf8)
+        {
+            _nativePayloadJson = jsonUtf8 ?? Encoding.UTF8.GetBytes("{}");
         }
 
         private static Dictionary<string, string> CreateMimeMap()
@@ -214,27 +387,55 @@ namespace AiUiTuner
             }
         }
 
+        private static int FindHeaderEnd(byte[] buf, int len)
+        {
+            for (int i = 0; i <= len - 4; i++)
+            {
+                if (buf[i] == 13 && buf[i + 1] == 10 && buf[i + 2] == 13 && buf[i + 3] == 10)
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
         private void HandleClient(TcpClient client)
         {
             using (client)
             {
                 try
                 {
-                    client.ReceiveTimeout = 5000;
-                    client.SendTimeout = 10000;
+                    client.ReceiveTimeout = 8000;
+                    client.SendTimeout = 15000;
                     NetworkStream stream = client.GetStream();
-                    StreamReader reader = new StreamReader(stream, Encoding.ASCII, false, 4096, true);
 
-                    string requestLine = reader.ReadLine();
-                    if (string.IsNullOrEmpty(requestLine)) return;
-
-                    while (true)
+                    // Read raw bytes until \r\n\r\n so StreamReader never swallows POST request bodies
+                    MemoryStream headerBuf = new MemoryStream();
+                    byte[] temp = new byte[4096];
+                    int headerEnd = -1;
+                    while (headerEnd < 0 && headerBuf.Length < 65536)
                     {
-                        string header = reader.ReadLine();
-                        if (string.IsNullOrEmpty(header)) break;
+                        int n = stream.Read(temp, 0, temp.Length);
+                        if (n <= 0) return;
+                        headerBuf.Write(temp, 0, n);
+                        byte[] arr = headerBuf.GetBuffer();
+                        headerEnd = FindHeaderEnd(arr, (int)headerBuf.Length);
+                    }
+                    if (headerEnd < 0)
+                    {
+                        WriteError(stream, 400, "Bad Request");
+                        return;
                     }
 
-                    string[] parts = requestLine.Split(' ');
+                    byte[] allBytes = headerBuf.ToArray();
+                    string headerText = Encoding.ASCII.GetString(allBytes, 0, headerEnd);
+                    int bodyStart = headerEnd + 4;
+                    int initialBodyLen = allBytes.Length - bodyStart;
+
+                    string[] lines = headerText.Split(new string[] { "\r\n" }, StringSplitOptions.None);
+                    if (lines.Length == 0 || string.IsNullOrEmpty(lines[0])) return;
+
+                    string[] parts = lines[0].Split(' ');
                     if (parts.Length < 2)
                     {
                         WriteError(stream, 400, "Bad Request");
@@ -242,17 +443,103 @@ namespace AiUiTuner
                     }
 
                     string method = parts[0].ToUpperInvariant();
+                    string rawUrlWithQuery = parts[1];
+                    int qIdx = rawUrlWithQuery.IndexOf('?');
+                    string rawPath = qIdx >= 0 ? rawUrlWithQuery.Substring(0, qIdx) : rawUrlWithQuery;
+
+                    Dictionary<string, string> reqHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                    int contentLength = 0;
+                    for (int i = 1; i < lines.Length; i++)
+                    {
+                        int colon = lines[i].IndexOf(':');
+                        if (colon > 0)
+                        {
+                            string k = lines[i].Substring(0, colon).Trim();
+                            string v = lines[i].Substring(colon + 1).Trim();
+                            reqHeaders[k] = v;
+                            if (k.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+                            {
+                                int parsed;
+                                if (int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) && parsed > 0)
+                                {
+                                    contentLength = parsed;
+                                }
+                            }
+                        }
+                    }
+
+                    byte[] reqBody = new byte[0];
+                    if (contentLength > 0 && contentLength <= 32 * 1024 * 1024)
+                    {
+                        reqBody = new byte[contentLength];
+                        int copied = Math.Min(initialBodyLen, contentLength);
+                        if (copied > 0)
+                        {
+                            Buffer.BlockCopy(allBytes, bodyStart, reqBody, 0, copied);
+                        }
+                        int offset = copied;
+                        while (offset < contentLength)
+                        {
+                            int n = stream.Read(reqBody, offset, contentLength - offset);
+                            if (n <= 0) break;
+                            offset += n;
+                        }
+                    }
+
+                    // 1) Virtual routes for Native Window Visual Tuner
+                    if (rawPath.Equals("/__ai_ui_tuner_native/capture.json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (method != "GET" && method != "HEAD")
+                        {
+                            WriteError(stream, 405, "Method Not Allowed");
+                            return;
+                        }
+                        byte[] payload = _nativePayloadJson ?? Encoding.UTF8.GetBytes("{}");
+                        WriteBytes(stream, 200, "OK", "application/json; charset=utf-8", payload, method == "GET");
+                        return;
+                    }
+                    if (rawPath.Equals("/__ai_ui_tuner_native/index.html", StringComparison.OrdinalIgnoreCase) ||
+                        rawPath.Equals("/__ai_ui_tuner_native/", StringComparison.OrdinalIgnoreCase) ||
+                        rawPath.Equals("/__ai_ui_tuner_native", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (method != "GET" && method != "HEAD")
+                        {
+                            WriteError(stream, 405, "Method Not Allowed");
+                            return;
+                        }
+                        string nativeHtmlPath = ResolveNativeTunerHtmlPath();
+                        if (string.IsNullOrEmpty(nativeHtmlPath) || !File.Exists(nativeHtmlPath))
+                        {
+                            WriteError(stream, 404, "native-tuner.html Not Found");
+                            return;
+                        }
+                        byte[] htmlBytes = File.ReadAllBytes(nativeHtmlPath);
+                        WriteBytes(stream, 200, "OK", "text/html; charset=utf-8", htmlBytes, method == "GET");
+                        return;
+                    }
+
+                    // 2) Optional /api reverse proxy
+                    string proxyTarget = ApiProxyTarget;
+                    string proxyPrefix = string.IsNullOrEmpty(ApiProxyPrefix) ? "/api" : ApiProxyPrefix.Trim();
+                    if (!proxyPrefix.StartsWith("/")) proxyPrefix = "/" + proxyPrefix;
+                    if (proxyPrefix.Length > 1 && proxyPrefix.EndsWith("/")) proxyPrefix = proxyPrefix.TrimEnd('/');
+
+                    if (!string.IsNullOrEmpty(proxyTarget) &&
+                        (rawPath.Equals(proxyPrefix, StringComparison.OrdinalIgnoreCase) ||
+                         rawPath.StartsWith(proxyPrefix + "/", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        ForwardProxyRequest(stream, proxyTarget, method, rawUrlWithQuery, reqHeaders, reqBody);
+                        return;
+                    }
+
+                    // 3) Static file serving + SPA fallback
                     if (method != "GET" && method != "HEAD")
                     {
                         WriteError(stream, 405, "Method Not Allowed");
                         return;
                     }
 
-                    string rawUrl = parts[1];
-                    int qIdx = rawUrl.IndexOf('?');
-                    if (qIdx >= 0) rawUrl = rawUrl.Substring(0, qIdx);
-
-                    string decoded = Uri.UnescapeDataString(rawUrl);
+                    string decoded = Uri.UnescapeDataString(rawPath);
                     if (decoded == "/" || string.IsNullOrEmpty(decoded)) decoded = "/index.html";
                     string rel = decoded.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
 
@@ -271,26 +558,23 @@ namespace AiUiTuner
 
                     if (!File.Exists(candidate))
                     {
-                        WriteError(stream, 404, "Not Found");
-                        return;
+                        string extMissing = Path.GetExtension(rel);
+                        string rootIndex = Path.Combine(rootSnapshot, "index.html");
+                        if (EnableSpaFallback && string.IsNullOrEmpty(extMissing) && File.Exists(rootIndex))
+                        {
+                            candidate = rootIndex;
+                        }
+                        else
+                        {
+                            WriteError(stream, 404, "Not Found");
+                            return;
+                        }
                     }
 
                     string ext = Path.GetExtension(candidate);
                     string contentType = MimeTypes.ContainsKey(ext) ? MimeTypes[ext] : "application/octet-stream";
                     byte[] body = File.ReadAllBytes(candidate);
-
-                    string headers = "HTTP/1.1 200 OK\r\n" +
-                        "Content-Type: " + contentType + "\r\n" +
-                        "Content-Length: " + body.Length + "\r\n" +
-                        "Cache-Control: no-store\r\n" +
-                        "Connection: close\r\n\r\n";
-                    byte[] headerBytes = Encoding.ASCII.GetBytes(headers);
-                    stream.Write(headerBytes, 0, headerBytes.Length);
-                    if (method == "GET")
-                    {
-                        stream.Write(body, 0, body.Length);
-                    }
-                    stream.Flush();
+                    WriteBytes(stream, 200, "OK", contentType, body, method == "GET");
                 }
                 catch
                 {
@@ -298,17 +582,146 @@ namespace AiUiTuner
             }
         }
 
+        private static string ResolveNativeTunerHtmlPath()
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string[] candidates = new string[]
+            {
+                Path.Combine(baseDir, "native-tuner.html"),
+                Path.Combine(baseDir, "assets", "native-tuner.html"),
+                Path.GetFullPath(Path.Combine(baseDir, "..", "assets", "native-tuner.html")),
+                Path.GetFullPath(Path.Combine(baseDir, "..", "..", "desktop", "assets", "native-tuner.html"))
+            };
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                if (File.Exists(candidates[i])) return candidates[i];
+            }
+            return null;
+        }
+
+        private static void ForwardProxyRequest(
+            NetworkStream stream,
+            string targetBase,
+            string method,
+            string rawUrlWithQuery,
+            Dictionary<string, string> reqHeaders,
+            byte[] reqBody)
+        {
+            string targetUrl = targetBase.TrimEnd('/') + rawUrlWithQuery;
+            HttpWebResponse resp = null;
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(targetUrl);
+                req.Method = method;
+                req.Proxy = null;
+                req.KeepAlive = false;
+                req.ServicePoint.Expect100Continue = false;
+                req.Timeout = 15000;
+                req.ReadWriteTimeout = 15000;
+                req.AllowAutoRedirect = false;
+
+                foreach (KeyValuePair<string, string> kv in reqHeaders)
+                {
+                    string k = kv.Key;
+                    if (k.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+                        k.Equals("Connection", StringComparison.OrdinalIgnoreCase) ||
+                        k.Equals("Content-Length", StringComparison.OrdinalIgnoreCase) ||
+                        k.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase) ||
+                        k.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    if (k.Equals("Content-Type", StringComparison.OrdinalIgnoreCase))
+                    {
+                        req.ContentType = kv.Value;
+                    }
+                    else if (k.Equals("Accept", StringComparison.OrdinalIgnoreCase))
+                    {
+                        req.Accept = kv.Value;
+                    }
+                    else if (k.Equals("User-Agent", StringComparison.OrdinalIgnoreCase))
+                    {
+                        req.UserAgent = kv.Value;
+                    }
+                    else if (k.Equals("Referer", StringComparison.OrdinalIgnoreCase))
+                    {
+                        req.Referer = kv.Value;
+                    }
+                    else
+                    {
+                        try { req.Headers.Add(k, kv.Value); } catch { }
+                    }
+                }
+
+                if (reqBody != null && reqBody.Length > 0 && method != "GET" && method != "HEAD")
+                {
+                    req.ContentLength = reqBody.Length;
+                    using (Stream rs = req.GetRequestStream())
+                    {
+                        rs.Write(reqBody, 0, reqBody.Length);
+                    }
+                }
+
+                try
+                {
+                    resp = (HttpWebResponse)req.GetResponse();
+                }
+                catch (WebException wex)
+                {
+                    resp = wex.Response as HttpWebResponse;
+                    if (resp == null)
+                    {
+                        WriteError(stream, 502, "Bad Gateway: " + wex.Message);
+                        return;
+                    }
+                }
+
+                using (resp)
+                {
+                    MemoryStream ms = new MemoryStream();
+                    Stream rStream = resp.GetResponseStream();
+                    if (rStream != null)
+                    {
+                        byte[] buf = new byte[8192];
+                        int read;
+                        while ((read = rStream.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            ms.Write(buf, 0, read);
+                        }
+                    }
+                    byte[] body = ms.ToArray();
+                    string ct = string.IsNullOrEmpty(resp.ContentType) ? "application/octet-stream" : resp.ContentType;
+                    int code = (int)resp.StatusCode;
+                    string statusDesc = string.IsNullOrEmpty(resp.StatusDescription) ? "OK" : resp.StatusDescription;
+                    WriteBytes(stream, code, statusDesc, ct, body, method != "HEAD");
+                }
+            }
+            catch (Exception ex)
+            {
+                WriteError(stream, 502, "Proxy Error: " + ex.Message);
+            }
+        }
+
+        private static void WriteBytes(NetworkStream stream, int code, string status, string contentType, byte[] body, bool sendBody)
+        {
+            string headers = "HTTP/1.1 " + code + " " + status + "\r\n" +
+                "Content-Type: " + contentType + "\r\n" +
+                "Content-Length: " + body.Length + "\r\n" +
+                "Cache-Control: no-store\r\n" +
+                "Connection: close\r\n\r\n";
+            byte[] headerBytes = Encoding.ASCII.GetBytes(headers);
+            stream.Write(headerBytes, 0, headerBytes.Length);
+            if (sendBody && body.Length > 0)
+            {
+                stream.Write(body, 0, body.Length);
+            }
+            stream.Flush();
+        }
+
         private static void WriteError(NetworkStream stream, int code, string status)
         {
             byte[] body = Encoding.UTF8.GetBytes(code + " " + status);
-            string headers = "HTTP/1.1 " + code + " " + status + "\r\n" +
-                "Content-Type: text/plain; charset=utf-8\r\n" +
-                "Content-Length: " + body.Length + "\r\n" +
-                "Connection: close\r\n\r\n";
-            byte[] hBytes = Encoding.ASCII.GetBytes(headers);
-            stream.Write(hBytes, 0, hBytes.Length);
-            stream.Write(body, 0, body.Length);
-            stream.Flush();
+            WriteBytes(stream, code, status, "text/plain; charset=utf-8", body, true);
         }
 
         public void Dispose()

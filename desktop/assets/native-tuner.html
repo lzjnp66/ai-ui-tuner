@@ -1,0 +1,1338 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI UI Tuner · 原生桌面窗口视觉调参台</title>
+  <style>
+    :root {
+      --bg: #070b12;
+      --panel: #0f172a;
+      --card: rgba(30, 41, 59, 0.65);
+      --border: rgba(148, 163, 184, 0.22);
+      --cyan: #22d3ee;
+      --sky: #38bdf8;
+      --indigo: #6366f1;
+      --red: #f87171;
+      --amber: #fbbf24;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+      font-size: 12.5px;
+    }
+    .app {
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr);
+      height: 100vh;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      background: rgba(15, 23, 42, 0.96);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .tb-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .sep {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+      margin: 0 2px;
+    }
+    .btn {
+      padding: 5px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(30, 41, 59, 0.9);
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      user-select: none;
+    }
+    .btn:hover { border-color: rgba(56, 189, 248, 0.65); background: rgba(56, 189, 248, 0.16); }
+    .btn:disabled { opacity: 0.4; cursor: default; }
+    .btn.active { background: rgba(34, 211, 238, 0.22); border-color: var(--cyan); color: #fff; font-weight: 600; }
+    .btn.primary { background: linear-gradient(135deg, var(--cyan), var(--indigo)); border-color: transparent; color: #090d16; font-weight: 700; }
+    .btn.danger { color: #fca5a5; border-color: rgba(248, 113, 113, 0.35); }
+    .btn.danger:hover { background: rgba(239, 68, 68, 0.22); }
+    .pill-info {
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(34, 211, 238, 0.12);
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      color: var(--sky);
+      font-size: 11.5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      min-height: 0;
+    }
+    .canvas-scroll {
+      position: relative;
+      overflow: auto;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(34, 211, 238, 0.08), transparent 45%),
+        repeating-conic-gradient(#0c1220 0% 25%, #0f1728 0% 50%) 50% / 20px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 28px;
+    }
+    .stage-box {
+      position: relative;
+      flex: 0 0 auto;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(148, 163, 184, 0.25);
+      background: #000;
+      user-select: none;
+    }
+    .stage-box img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      -webkit-user-drag: none;
+    }
+    .overlay-layer {
+      position: absolute;
+      inset: 0;
+      cursor: crosshair;
+      overflow: visible;
+    }
+    .arrow-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      overflow: visible;
+    }
+    .ctrl-box {
+      position: absolute;
+      pointer-events: none;
+      border-radius: 3px;
+    }
+    .ctrl-hover {
+      border: 1.5px dashed var(--sky);
+      background: rgba(56, 189, 248, 0.12);
+      z-index: 3;
+    }
+    .ctrl-sel {
+      border: 2px solid var(--cyan);
+      background: rgba(34, 211, 238, 0.1);
+      box-shadow: 0 0 0 1px rgba(9, 13, 22, 0.8);
+      pointer-events: auto;
+      cursor: move;
+      z-index: 6;
+    }
+    .ctrl-ghost {
+      border: 1.5px dashed rgba(251, 191, 36, 0.78);
+      background: rgba(251, 191, 36, 0.06);
+      z-index: 2;
+    }
+    .ctrl-mod {
+      border: 1.5px solid var(--amber);
+      background: rgba(251, 191, 36, 0.08);
+      z-index: 4;
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .ctrl-del {
+      border: 1.5px solid var(--red);
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(239, 68, 68, 0.24),
+        rgba(239, 68, 68, 0.24) 6px,
+        rgba(15, 23, 42, 0.24) 6px,
+        rgba(15, 23, 42, 0.24) 12px
+      );
+      z-index: 5;
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .ctrl-draw {
+      border: 2px dashed var(--cyan);
+      background: rgba(34, 211, 238, 0.14);
+      z-index: 8;
+    }
+    .box-tag {
+      position: absolute;
+      left: 0;
+      top: -21px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: #0f172a;
+      color: var(--sky);
+      border: 1px solid rgba(56, 189, 248, 0.55);
+      font-size: 11px;
+      white-space: nowrap;
+      font-family: ui-monospace, Consolas, monospace;
+      pointer-events: none;
+    }
+    .idx-badge {
+      position: absolute;
+      left: -8px;
+      top: -8px;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--amber);
+      color: #090d16;
+      font-weight: 800;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+      pointer-events: none;
+    }
+    .ctrl-del .idx-badge { background: var(--red); color: #fff; }
+    .text-preview {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 5px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #f8fafc;
+      background: rgba(15, 23, 42, 0.88);
+      border-radius: 3px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      pointer-events: none;
+    }
+    .resize-handle {
+      position: absolute;
+      right: -6px;
+      bottom: -6px;
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      background: var(--cyan);
+      border: 2px solid #090d16;
+      cursor: nwse-resize;
+      pointer-events: auto;
+    }
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      min-height: 0;
+    }
+    .tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      border-bottom: 1px solid var(--border);
+      background: rgba(11, 15, 23, 0.65);
+    }
+    .tab {
+      padding: 9px 6px;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .tab.active { color: var(--sky); border-bottom-color: var(--cyan); }
+    .side-body {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card {
+      padding: 10px;
+      border-radius: 8px;
+      background: var(--card);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .grid2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .label { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+    .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; word-break: break-all; }
+    .badge {
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.18);
+      color: var(--sky);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+    input[type="text"], input[type="number"], textarea {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(11, 15, 23, 0.9);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    input[type="text"]:focus, textarea:focus { border-color: var(--cyan); }
+    input[type="range"] { width: 100%; accent-color: var(--cyan); }
+    input[type="color"] { width: 28px; height: 24px; border: 0; padding: 0; background: transparent; cursor: pointer; }
+    .hidden { display: none !important; }
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: #0f172a;
+      border: 1px solid var(--cyan);
+      color: #f8fafc;
+      font-size: 12px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+      z-index: 50;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="tb-group">
+        <button type="button" class="btn active" id="modePick">🎯 点选 UIA 控件</button>
+        <button type="button" class="btn" id="modeDraw">➕ 自由框选区域</button>
+        <div class="sep"></div>
+        <button type="button" class="btn" id="zoomFit">适应</button>
+        <button type="button" class="btn" id="zoom100">100%</button>
+        <button type="button" class="btn" id="zoom150">150%</button>
+        <button type="button" class="btn" id="zoom200">200%</button>
+        <span class="pill-info" id="zoomLabel">100%</span>
+      </div>
+      <div class="tb-group">
+        <span class="pill-info" id="metaBadge">加载中…</span>
+        <button type="button" class="btn" id="btnUndo" disabled>撤销</button>
+        <button type="button" class="btn danger" id="btnReset">重置</button>
+      </div>
+    </div>
+
+    <div class="workspace">
+      <div class="canvas-scroll" id="canvasScroll">
+        <div class="stage-box" id="stageBox">
+          <img id="shotImg" alt="Captured Window" />
+          <div class="overlay-layer" id="overlayLayer">
+            <svg class="arrow-svg" id="arrowSvg"></svg>
+          </div>
+        </div>
+      </div>
+
+      <aside class="sidebar">
+        <div class="tabs">
+          <button type="button" class="tab active" data-tab="inspect">控件 / 批注</button>
+          <button type="button" class="tab" data-tab="trash">回收站 <span class="badge" id="bTrash">0</span></button>
+          <button type="button" class="tab" data-tab="export">导出 <span class="badge" id="bDiff">0</span></button>
+        </div>
+        <div class="side-body">
+          <div id="pInspect"></div>
+          <div id="pTrash" class="hidden"></div>
+          <div id="pExport" class="hidden"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (function (global) {
+      "use strict";
+
+      global.__AI_UI_TUNER_NATIVE_MODE__ = true;
+
+      var state = {
+        open: true,
+        mode: "pick", // pick | draw
+        activeTab: "inspect",
+        payload: null,
+        controls: [],
+        customControls: [],
+        nextCustomId: 100001,
+        edits: new Map(), // id -> editObj
+        hoveredId: 0,
+        selectedId: 0,
+        zoom: 1,
+        undoStack: []
+      };
+
+      var dom = {};
+      var loadedImg = null;
+
+      function $(id) { return document.getElementById(id); }
+
+      function escHtml(s) {
+        return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+          return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c];
+        });
+      }
+
+      function showToast(msg) {
+        if (!dom.toast) return;
+        dom.toast.textContent = msg;
+        dom.toast.style.opacity = "1";
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(function () {
+          if (dom.toast) dom.toast.style.opacity = "0";
+        }, 2000);
+      }
+
+      function dpiScale() {
+        return (state.payload && state.payload.dpiScale > 0) ? state.payload.dpiScale : 1;
+      }
+
+      function toDip(px) {
+        return Math.round(px / dpiScale());
+      }
+
+      function findControl(id) {
+        for (var i = 0; i < state.controls.length; i++) {
+          if (state.controls[i].id === id) return state.controls[i];
+        }
+        for (var j = 0; j < state.customControls.length; j++) {
+          if (state.customControls[j].id === id) return state.customControls[j];
+        }
+        return null;
+      }
+
+      function ensureEdit(ctrl) {
+        var e = state.edits.get(ctrl.id);
+        if (!e) {
+          e = {
+            id: ctrl.id,
+            deleted: false,
+            newX: ctrl.x,
+            newY: ctrl.y,
+            newW: ctrl.w,
+            newH: ctrl.h,
+            newText: null,
+            radiusDip: "",
+            fontSizeDip: "",
+            paddingDip: "",
+            opacityPct: "",
+            fgColor: "",
+            bgColor: "",
+            note: ""
+          };
+          state.edits.set(ctrl.id, e);
+        }
+        return e;
+      }
+
+      function isEditActive(ctrl, e) {
+        if (!e || !ctrl) return false;
+        if (e.deleted) return true;
+        if (Math.abs(e.newX - ctrl.x) >= 1 || Math.abs(e.newY - ctrl.y) >= 1) return true;
+        if (Math.abs(e.newW - ctrl.w) >= 1 || Math.abs(e.newH - ctrl.h) >= 1) return true;
+        if (e.newText !== null && e.newText !== (ctrl.name || "")) return true;
+        if (e.radiusDip !== "" || e.fontSizeDip !== "" || e.paddingDip !== "" || e.opacityPct !== "") return true;
+        if (e.fgColor !== "" || e.bgColor !== "") return true;
+        if (e.note && e.note.trim() !== "") return true;
+        return false;
+      }
+
+      function getActiveEdits() {
+        var list = [];
+        state.edits.forEach(function (e, id) {
+          var ctrl = findControl(id);
+          if (ctrl && isEditActive(ctrl, e)) {
+            list.push({ ctrl: ctrl, edit: e });
+          }
+        });
+        return list;
+      }
+
+      function getDeletedCount() {
+        var n = 0;
+        state.edits.forEach(function (e) { if (e.deleted) n++; });
+        return n;
+      }
+
+      function cloneEdit(e) {
+        return e ? Object.assign({}, e) : null;
+      }
+
+      function pushUndo(id, prevEditSnap) {
+        state.undoStack.push({ id: id, prev: prevEditSnap });
+        if (state.undoStack.length > 60) state.undoStack.shift();
+        updateHeader();
+      }
+
+      function undo() {
+        var act = state.undoStack.pop();
+        if (!act) return;
+        if (act.prev) {
+          state.edits.set(act.id, act.prev);
+        } else {
+          state.edits.delete(act.id);
+        }
+        renderAll();
+        showToast("已撤销上一步标注");
+      }
+
+      function resetAll() {
+        state.edits.clear();
+        state.undoStack = [];
+        state.selectedId = 0;
+        renderAll();
+        showToast("已清空全部标注与调整");
+      }
+
+      function formatCtrlHeader(ctrl) {
+        var bits = [];
+        if (ctrl.isCustom) {
+          bits.push("自定义框选区域");
+        } else {
+          if (ctrl.controlType) bits.push(ctrl.controlType);
+          if (ctrl.className && ctrl.className !== ctrl.controlType) bits.push("." + ctrl.className);
+        }
+        if (ctrl.automationId) bits.push("#" + ctrl.automationId);
+        if (ctrl.name) bits.push('"' + ctrl.name + '"');
+        return bits.join(" ") || ("Control #" + ctrl.id);
+      }
+
+      function shortLabel(ctrl) {
+        if (!ctrl) return "";
+        if (ctrl.automationId) return "#" + ctrl.automationId;
+        if (ctrl.name) return ctrl.name.slice(0, 14);
+        return ctrl.className || ctrl.controlType || ("区域" + ctrl.id);
+      }
+
+      function exportPatch(imageFileName) {
+        var p = state.payload || {};
+        var active = getActiveEdits();
+        var imgRef = imageFileName || "ui-patch-annotated.png";
+        var lines = [];
+        lines.push("# AI UI Patch 改码单（原生桌面窗口）");
+        lines.push("> 进程: `" + (p.processName || "unknown") + "` | 窗口: `" + (p.title || "未命名") + "` | 类名: `" + (p.className || "-") + "`");
+        lines.push("> 尺寸: `" + (p.widthDip || 0) + "×" + (p.heightDip || 0) + " dip` (`" + (p.widthPx || 0) + "×" + (p.heightPx || 0) + " px` @ DPI `" + (p.dpiScale || 1) + "x`) | 变更总计: " + active.length + " 项");
+        if (active.length > 0) {
+          lines.push("> 标注图: ![" + imgRef + "](./" + imgRef + ")");
+        }
+        lines.push("");
+
+        if (active.length === 0) {
+          lines.push("当前尚未记录任何标注或修改。请在画面上点选 UIA 控件或使用「自由框选区域」添加修改意图。");
+          return lines.join("\n");
+        }
+
+        for (var i = 0; i < active.length; i++) {
+          var idx = i + 1;
+          var ctrl = active[i].ctrl;
+          var e = active[i].edit;
+          lines.push("## [#" + idx + "] " + formatCtrlHeader(ctrl));
+          lines.push("- 原位置与尺寸: `(" + toDip(ctrl.x) + ", " + toDip(ctrl.y) + ") " + toDip(ctrl.w) + "×" + toDip(ctrl.h) + " dip` (`(" + ctrl.x + ", " + ctrl.y + ") " + ctrl.w + "×" + ctrl.h + " px`)");
+          if (e.deleted) {
+            lines.push("- **操作**: 删除 / 隐藏该控件");
+          }
+          var dxPx = Math.round(e.newX - ctrl.x);
+          var dyPx = Math.round(e.newY - ctrl.y);
+          if (Math.abs(dxPx) >= 1 || Math.abs(dyPx) >= 1) {
+            lines.push("- **移动位置**: `Δx=" + toDip(dxPx) + " dip (" + dxPx + " px), Δy=" + toDip(dyPx) + " dip (" + dyPx + " px)` -> 目标 `(" + toDip(e.newX) + ", " + toDip(e.newY) + ") dip`");
+          }
+          if (Math.abs(e.newW - ctrl.w) >= 1 || Math.abs(e.newH - ctrl.h) >= 1) {
+            lines.push("- **调整尺寸**: `" + toDip(ctrl.w) + "×" + toDip(ctrl.h) + " dip` -> `" + toDip(e.newW) + "×" + toDip(e.newH) + " dip` (`" + Math.round(e.newW) + "×" + Math.round(e.newH) + " px`)");
+          }
+          if (e.newText !== null && e.newText !== (ctrl.name || "")) {
+            lines.push("- **文案修改**: `" + (ctrl.name || "(空)") + "` -> `" + e.newText + "`");
+          }
+          var styleNotes = [];
+          if (e.radiusDip !== "") styleNotes.push("圆角 `" + e.radiusDip + " dip`");
+          if (e.fontSizeDip !== "") styleNotes.push("字号 `" + e.fontSizeDip + " dip`");
+          if (e.paddingDip !== "") styleNotes.push("内边距/间距 `" + e.paddingDip + " dip`");
+          if (e.opacityPct !== "") styleNotes.push("透明度 `" + e.opacityPct + "%`");
+          if (e.fgColor !== "") styleNotes.push("文字色 `" + e.fgColor + "`");
+          if (e.bgColor !== "") styleNotes.push("背景色 `" + e.bgColor + "`");
+          if (styleNotes.length > 0) {
+            lines.push("- **样式微调**: " + styleNotes.join("，"));
+          }
+          if (e.note && e.note.trim() !== "") {
+            lines.push("- **修改说明**: " + e.note.trim());
+          }
+          lines.push("");
+        }
+
+        return lines.join("\n");
+      }
+
+      function drawArrow(ctx, x1, y1, x2, y2, color) {
+        var angle = Math.atan2(y2 - y1, x2 - x1);
+        var head = 12;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.fillStyle = color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function exportAnnotatedPng() {
+        var p = state.payload;
+        if (!p || !loadedImg) return "";
+        var w = p.widthPx || loadedImg.naturalWidth;
+        var h = p.heightPx || loadedImg.naturalHeight;
+        var canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        var ctx = canvas.getContext("2d");
+        ctx.drawImage(loadedImg, 0, 0, w, h);
+
+        var active = getActiveEdits();
+        for (var i = 0; i < active.length; i++) {
+          var idx = i + 1;
+          var ctrl = active[i].ctrl;
+          var e = active[i].edit;
+          var moved = Math.abs(e.newX - ctrl.x) >= 1 || Math.abs(e.newY - ctrl.y) >= 1;
+          var resized = Math.abs(e.newW - ctrl.w) >= 1 || Math.abs(e.newH - ctrl.h) >= 1;
+
+          ctx.save();
+          if (e.deleted) {
+            ctx.fillStyle = "rgba(239,68,68,0.32)";
+            ctx.fillRect(ctrl.x, ctrl.y, ctrl.w, ctrl.h);
+            ctx.strokeStyle = "#f87171";
+            ctx.lineWidth = 3;
+            ctx.strokeRect(ctrl.x, ctrl.y, ctrl.w, ctrl.h);
+            ctx.beginPath();
+            ctx.moveTo(ctrl.x, ctrl.y);
+            ctx.lineTo(ctrl.x + ctrl.w, ctrl.y + ctrl.h);
+            ctx.moveTo(ctrl.x + ctrl.w, ctrl.y);
+            ctx.lineTo(ctrl.x, ctrl.y + ctrl.h);
+            ctx.stroke();
+          } else {
+            if (moved || resized) {
+              ctx.setLineDash([6, 4]);
+              ctx.strokeStyle = "#fbbf24";
+              ctx.lineWidth = 2;
+              ctx.strokeRect(ctrl.x, ctrl.y, ctrl.w, ctrl.h);
+              ctx.setLineDash([]);
+              if (moved) {
+                drawArrow(ctx, ctrl.x + ctrl.w / 2, ctrl.y + ctrl.h / 2, e.newX + e.newW / 2, e.newY + e.newH / 2, "#22d3ee");
+              }
+            }
+            ctx.strokeStyle = "#22d3ee";
+            ctx.fillStyle = "rgba(34,211,238,0.12)";
+            ctx.lineWidth = 2.5;
+            ctx.fillRect(e.newX, e.newY, e.newW, e.newH);
+            ctx.strokeRect(e.newX, e.newY, e.newW, e.newH);
+            if (e.newText !== null && e.newText !== (ctrl.name || "")) {
+              ctx.fillStyle = "rgba(15,23,42,0.88)";
+              ctx.fillRect(e.newX + 2, e.newY + 2, Math.max(40, e.newW - 4), Math.min(24, e.newH - 4));
+              ctx.fillStyle = "#f8fafc";
+              ctx.font = "bold 12px Microsoft YaHei UI, Segoe UI, sans-serif";
+              ctx.fillText(e.newText, e.newX + 6, e.newY + 17, Math.max(20, e.newW - 12));
+            }
+          }
+
+          // Number badge
+          var bx = e.deleted ? ctrl.x : e.newX;
+          var by = e.deleted ? ctrl.y : e.newY;
+          var label = "#" + idx;
+          ctx.fillStyle = e.deleted ? "#ef4444" : "#fbbf24";
+          ctx.beginPath();
+          ctx.arc(bx + 12, Math.max(12, by), 12, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#090d16";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.fillStyle = e.deleted ? "#ffffff" : "#090d16";
+          ctx.font = "bold 11px Segoe UI, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, bx + 12, Math.max(12, by) + 0.5);
+          ctx.restore();
+        }
+
+        try {
+          return canvas.toDataURL("image/png");
+        } catch (_) {
+          return "";
+        }
+      }
+
+      function applyZoom(z) {
+        if (!state.payload) return;
+        state.zoom = Math.max(0.2, Math.min(4, z));
+        var w = Math.round(state.payload.widthPx * state.zoom);
+        var h = Math.round(state.payload.heightPx * state.zoom);
+        dom.stageBox.style.width = w + "px";
+        dom.stageBox.style.height = h + "px";
+        dom.zoomLabel.textContent = Math.round(state.zoom * 100) + "%";
+        renderOverlay();
+      }
+
+      function fitZoom() {
+        if (!state.payload) return;
+        var availW = Math.max(160, dom.canvasScroll.clientWidth - 64);
+        var availH = Math.max(120, dom.canvasScroll.clientHeight - 64);
+        var z = Math.min(availW / state.payload.widthPx, availH / state.payload.heightPx);
+        if (z > 1.5) z = Math.min(2, z);
+        applyZoom(z);
+      }
+
+      function hitTestControl(imgX, imgY) {
+        var best = null;
+        var bestArea = Infinity;
+        var all = state.customControls.concat(state.controls);
+        for (var i = 0; i < all.length; i++) {
+          var c = all[i];
+          var e = state.edits.get(c.id);
+          if (e && e.deleted) continue;
+          var rx = e ? e.newX : c.x;
+          var ry = e ? e.newY : c.y;
+          var rw = e ? e.newW : c.w;
+          var rh = e ? e.newH : c.h;
+          if (imgX >= rx && imgX <= rx + rw && imgY >= ry && imgY <= ry + rh) {
+            var area = rw * rh;
+            if (c.isCustom) area *= 0.5;
+            if (area <= bestArea) {
+              bestArea = area;
+              best = c;
+            }
+          }
+        }
+        return best;
+      }
+
+      function imgCoordsFromEvent(ev) {
+        var r = dom.stageBox.getBoundingClientRect();
+        return {
+          x: Math.max(0, Math.min(state.payload.widthPx, (ev.clientX - r.left) / state.zoom)),
+          y: Math.max(0, Math.min(state.payload.heightPx, (ev.clientY - r.top) / state.zoom))
+        };
+      }
+
+      function updateHeader() {
+        dom.modePick.classList.toggle("active", state.mode === "pick");
+        dom.modeDraw.classList.toggle("active", state.mode === "draw");
+        dom.btnUndo.disabled = state.undoStack.length === 0;
+        dom.bTrash.textContent = String(getDeletedCount());
+        dom.bDiff.textContent = String(getActiveEdits().length);
+        if (state.payload) {
+          var p = state.payload;
+          dom.metaBadge.textContent = p.processName + " · " + p.widthDip + "×" + p.heightDip + " dip · UIA " + state.controls.length;
+        }
+      }
+
+      function renderOverlay() {
+        var layer = dom.overlayLayer;
+        var svg = dom.arrowSvg;
+        while (layer.firstChild) layer.removeChild(layer.firstChild);
+        svg.innerHTML = "";
+        layer.appendChild(svg);
+        if (!state.payload) return;
+
+        var z = state.zoom;
+        var active = getActiveEdits();
+        var activeIdxMap = {};
+        for (var i = 0; i < active.length; i++) {
+          activeIdxMap[active[i].ctrl.id] = i + 1;
+        }
+
+        // Hover box
+        if (state.mode === "pick" && state.hoveredId && state.hoveredId !== state.selectedId) {
+          var hc = findControl(state.hoveredId);
+          if (hc) {
+            var he = state.edits.get(hc.id);
+            if (!he || !he.deleted) {
+              var hx = (he ? he.newX : hc.x) * z;
+              var hy = (he ? he.newY : hc.y) * z;
+              var hw = (he ? he.newW : hc.w) * z;
+              var hh = (he ? he.newH : hc.h) * z;
+              var hDiv = document.createElement("div");
+              hDiv.className = "ctrl-box ctrl-hover";
+              hDiv.style.left = hx + "px";
+              hDiv.style.top = hy + "px";
+              hDiv.style.width = hw + "px";
+              hDiv.style.height = hh + "px";
+              hDiv.innerHTML = '<span class="box-tag">' + escHtml(shortLabel(hc)) + " (" + toDip(hc.w) + "×" + toDip(hc.h) + " dip)</span>";
+              layer.appendChild(hDiv);
+            }
+          }
+        }
+
+        // Modified & deleted items
+        var svgParts = ['<defs><marker id="arrHead" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#22d3ee"/></marker></defs>'];
+        for (var j = 0; j < active.length; j++) {
+          var c = active[j].ctrl;
+          var e = active[j].edit;
+          var idx = j + 1;
+          if (e.deleted) {
+            var dDiv = document.createElement("div");
+            dDiv.className = "ctrl-box ctrl-del";
+            dDiv.style.left = (c.x * z) + "px";
+            dDiv.style.top = (c.y * z) + "px";
+            dDiv.style.width = (c.w * z) + "px";
+            dDiv.style.height = (c.h * z) + "px";
+            dDiv.innerHTML = '<span class="idx-badge">#' + idx + '</span>';
+            (function (cid) {
+              dDiv.onclick = function (ev) {
+                ev.stopPropagation();
+                state.selectedId = cid;
+                switchTab("inspect");
+                renderAll();
+              };
+            })(c.id);
+            layer.appendChild(dDiv);
+            continue;
+          }
+
+          var moved = Math.abs(e.newX - c.x) >= 1 || Math.abs(e.newY - c.y) >= 1;
+          var resized = Math.abs(e.newW - c.w) >= 1 || Math.abs(e.newH - c.h) >= 1;
+          if (moved || resized) {
+            var gDiv = document.createElement("div");
+            gDiv.className = "ctrl-box ctrl-ghost";
+            gDiv.style.left = (c.x * z) + "px";
+            gDiv.style.top = (c.y * z) + "px";
+            gDiv.style.width = (c.w * z) + "px";
+            gDiv.style.height = (c.h * z) + "px";
+            layer.appendChild(gDiv);
+            if (moved) {
+              svgParts.push('<line x1="' + ((c.x + c.w / 2) * z) + '" y1="' + ((c.y + c.h / 2) * z) + '" x2="' + ((e.newX + e.newW / 2) * z) + '" y2="' + ((e.newY + e.newH / 2) * z) + '" stroke="#22d3ee" stroke-width="2" marker-end="url(#arrHead)"/>');
+            }
+          }
+
+          if (c.id !== state.selectedId) {
+            var mDiv = document.createElement("div");
+            mDiv.className = "ctrl-box ctrl-mod";
+            mDiv.style.left = (e.newX * z) + "px";
+            mDiv.style.top = (e.newY * z) + "px";
+            mDiv.style.width = (e.newW * z) + "px";
+            mDiv.style.height = (e.newH * z) + "px";
+            var inner = '<span class="idx-badge">#' + idx + '</span>';
+            if (e.newText !== null && e.newText !== (c.name || "")) {
+              inner += '<div class="text-preview">' + escHtml(e.newText) + '</div>';
+            }
+            mDiv.innerHTML = inner;
+            (function (cid) {
+              mDiv.onclick = function (ev) {
+                ev.stopPropagation();
+                state.selectedId = cid;
+                switchTab("inspect");
+                renderAll();
+              };
+            })(c.id);
+            layer.appendChild(mDiv);
+          }
+        }
+        svg.innerHTML = svgParts.join("");
+
+        // Selected box with drag & resize handle
+        if (state.selectedId) {
+          var sc = findControl(state.selectedId);
+          if (sc) {
+            var se = state.edits.get(sc.id) || { newX: sc.x, newY: sc.y, newW: sc.w, newH: sc.h, deleted: false, newText: null };
+            if (!se.deleted) {
+              var sDiv = document.createElement("div");
+              sDiv.className = "ctrl-box ctrl-sel";
+              sDiv.style.left = (se.newX * z) + "px";
+              sDiv.style.top = (se.newY * z) + "px";
+              sDiv.style.width = (se.newW * z) + "px";
+              sDiv.style.height = (se.newH * z) + "px";
+
+              var tagText = shortLabel(sc) + " (" + toDip(se.newW) + "×" + toDip(se.newH) + " dip)";
+              if (Math.abs(se.newX - sc.x) >= 1 || Math.abs(se.newY - sc.y) >= 1) {
+                tagText += " Δ(" + toDip(se.newX - sc.x) + "," + toDip(se.newY - sc.y) + ")";
+              }
+              var sHtml = '<span class="box-tag">' + escHtml(tagText) + '</span>';
+              if (activeIdxMap[sc.id]) {
+                sHtml += '<span class="idx-badge">#' + activeIdxMap[sc.id] + '</span>';
+              }
+              if (se.newText !== null && se.newText !== (sc.name || "")) {
+                sHtml += '<div class="text-preview">' + escHtml(se.newText) + '</div>';
+              }
+              sHtml += '<div class="resize-handle" title="拖拽调整宽高"></div>';
+              sDiv.innerHTML = sHtml;
+              wireSelectedDrag(sDiv, sc);
+              layer.appendChild(sDiv);
+            }
+          }
+        }
+      }
+
+      function wireSelectedDrag(sDiv, sc) {
+        var handle = sDiv.querySelector(".resize-handle");
+        if (handle) {
+          handle.addEventListener("mousedown", function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            var prevSnap = cloneEdit(state.edits.get(sc.id));
+            var edit = ensureEdit(sc);
+            var startX = ev.clientX;
+            var startY = ev.clientY;
+            var origW = edit.newW;
+            var origH = edit.newH;
+            function onMove(e) {
+              edit.newW = Math.max(8, Math.min(state.payload.widthPx - edit.newX, origW + (e.clientX - startX) / state.zoom));
+              edit.newH = Math.max(8, Math.min(state.payload.heightPx - edit.newY, origH + (e.clientY - startY) / state.zoom));
+              renderOverlay();
+            }
+            function onUp() {
+              document.removeEventListener("mousemove", onMove, true);
+              document.removeEventListener("mouseup", onUp, true);
+              pushUndo(sc.id, prevSnap);
+              renderAll();
+            }
+            document.addEventListener("mousemove", onMove, true);
+            document.addEventListener("mouseup", onUp, true);
+          });
+        }
+
+        sDiv.addEventListener("mousedown", function (ev) {
+          if (ev.target === handle) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          var prevSnap = cloneEdit(state.edits.get(sc.id));
+          var edit = ensureEdit(sc);
+          var startX = ev.clientX;
+          var startY = ev.clientY;
+          var origX = edit.newX;
+          var origY = edit.newY;
+          var movedAny = false;
+          function onMove(e) {
+            var dx = (e.clientX - startX) / state.zoom;
+            var dy = (e.clientY - startY) / state.zoom;
+            if (Math.abs(dx) > 1 || Math.abs(dy) > 1) movedAny = true;
+            edit.newX = Math.max(0, Math.min(state.payload.widthPx - edit.newW, origX + dx));
+            edit.newY = Math.max(0, Math.min(state.payload.heightPx - edit.newH, origY + dy));
+            renderOverlay();
+          }
+          function onUp() {
+            document.removeEventListener("mousemove", onMove, true);
+            document.removeEventListener("mouseup", onUp, true);
+            if (movedAny) {
+              pushUndo(sc.id, prevSnap);
+              renderAll();
+            } else if (!prevSnap) {
+              state.edits.delete(sc.id);
+            }
+          }
+          document.addEventListener("mousemove", onMove, true);
+          document.addEventListener("mouseup", onUp, true);
+        });
+      }
+
+      function renderInspectTab() {
+        var panel = dom.pInspect;
+        if (!state.selectedId) {
+          panel.innerHTML = [
+            '<div class="card">',
+            '  <div style="font-weight:700;color:#f8fafc;">未选中原生控件</div>',
+            '  <div class="label">• <b>点选 UIA 控件</b>：鼠标悬停画面自动框出 WPF / WinForms / Qt / WinUI 控件并换算逻辑 DIP。<br>• <b>自由框选区域</b>：遇到 Flutter / Canvas / 自绘图标，切换顶部「➕ 自由框选区域」拉框标注。<br>• 选中后可直接在画面上<b>拖动移位</b>、<b>拉伸右下角</b>、改文案、标删除或写批注。</div>',
+            '</div>'
+          ].join("");
+          return;
+        }
+        var ctrl = findControl(state.selectedId);
+        if (!ctrl) return;
+        var e = state.edits.get(ctrl.id) || {
+          deleted: false, newX: ctrl.x, newY: ctrl.y, newW: ctrl.w, newH: ctrl.h,
+          newText: null, radiusDip: "", fontSizeDip: "", paddingDip: "", opacityPct: "", fgColor: "", bgColor: "", note: ""
+        };
+        var textVal = e.newText !== null ? e.newText : (ctrl.name || "");
+
+        panel.innerHTML = [
+          '<div class="card">',
+          '  <div class="row"><strong style="color:#f8fafc;">选中节点</strong><span class="badge">' + escHtml(ctrl.isCustom ? "自由框选" : (ctrl.controlType || "Control")) + '</span></div>',
+          '  <div class="mono label">' + escHtml(formatCtrlHeader(ctrl)) + '</div>',
+          '  <div class="label mono">原始: (' + toDip(ctrl.x) + ', ' + toDip(ctrl.y) + ') ' + toDip(ctrl.w) + '×' + toDip(ctrl.h) + ' dip</div>',
+          '  <div class="grid2">',
+          '    <button type="button" class="btn" id="nParent"' + (ctrl.parentId ? '' : ' disabled') + '>选父级 ↑</button>',
+          '    <button type="button" class="btn danger" id="nDelete">' + (e.deleted ? '恢复显示' : '🗑️ 删除/隐藏') + '</button>',
+          '    <button type="button" class="btn" id="nResetPos">复位位置/大小</button>',
+          '    <button type="button" class="btn" id="nClearOne">清空此项修改</button>',
+          '  </div>',
+          '</div>',
+          '<div class="card">',
+          '  <div style="font-weight:700;color:#f8fafc;">文案与自由批注</div>',
+          '  <div class="label">新文案（会在画面上叠加预览并写入改码单）</div>',
+          '  <input type="text" id="nText" value="' + escHtml(textVal) + '" placeholder="输入修改后的文字…">',
+          '  <div class="label">自由修改说明</div>',
+          '  <textarea id="nNote" rows="3" placeholder="例如：圆角收圆一点、背景改为半透明毛玻璃、整体左移 8dip…">' + escHtml(e.note || "") + '</textarea>',
+          '</div>',
+          '<div class="card">',
+          '  <div style="font-weight:700;color:#f8fafc;">样式意图微调（留空表示不改）</div>',
+          '  <div class="grid2">',
+          '    <label><div class="label">圆角 (dip)</div><input type="text" id="nRad" value="' + escHtml(e.radiusDip) + '" placeholder="如 12"></label>',
+          '    <label><div class="label">字号 (dip)</div><input type="text" id="nFs" value="' + escHtml(e.fontSizeDip) + '" placeholder="如 14"></label>',
+          '    <label><div class="label">间距/内边距 (dip)</div><input type="text" id="nPad" value="' + escHtml(e.paddingDip) + '" placeholder="如 10"></label>',
+          '    <label><div class="label">透明度 (%)</div><input type="text" id="nOp" value="' + escHtml(e.opacityPct) + '" placeholder="如 85"></label>',
+          '    <label class="row"><span class="label">文字色</span><input type="color" id="nFg" value="' + (e.fgColor || "#f8fafc") + '"></label>',
+          '    <label class="row"><span class="label">背景色</span><input type="color" id="nBg" value="' + (e.bgColor || "#1e293b") + '"></label>',
+          '  </div>',
+          '</div>'
+        ].join("");
+
+        $("nParent").onclick = function () {
+          if (ctrl.parentId && findControl(ctrl.parentId)) {
+            state.selectedId = ctrl.parentId;
+            renderAll();
+          }
+        };
+        $("nDelete").onclick = function () {
+          var prev = cloneEdit(state.edits.get(ctrl.id));
+          var ed = ensureEdit(ctrl);
+          ed.deleted = !ed.deleted;
+          pushUndo(ctrl.id, prev);
+          renderAll();
+          showToast(ed.deleted ? "已标记删除（可在回收站恢复）" : "已恢复显示");
+        };
+        $("nResetPos").onclick = function () {
+          var prev = cloneEdit(state.edits.get(ctrl.id));
+          var ed = ensureEdit(ctrl);
+          ed.newX = ctrl.x;
+          ed.newY = ctrl.y;
+          ed.newW = ctrl.w;
+          ed.newH = ctrl.h;
+          pushUndo(ctrl.id, prev);
+          renderAll();
+        };
+        $("nClearOne").onclick = function () {
+          var prev = cloneEdit(state.edits.get(ctrl.id));
+          state.edits.delete(ctrl.id);
+          pushUndo(ctrl.id, prev);
+          renderAll();
+        };
+
+        function bindField(id, prop) {
+          var inp = $(id);
+          if (!inp) return;
+          inp.oninput = function () {
+            var ed = ensureEdit(ctrl);
+            if (prop === "newText") {
+              ed.newText = inp.value === (ctrl.name || "") ? null : inp.value;
+            } else {
+              ed[prop] = inp.value;
+            }
+            updateHeader();
+            renderOverlay();
+            renderExportTab();
+          };
+          inp.onchange = function () {
+            pushUndo(ctrl.id, cloneEdit(state.edits.get(ctrl.id)));
+          };
+        }
+        bindField("nText", "newText");
+        bindField("nNote", "note");
+        bindField("nRad", "radiusDip");
+        bindField("nFs", "fontSizeDip");
+        bindField("nPad", "paddingDip");
+        bindField("nOp", "opacityPct");
+        $("nFg").oninput = function (ev) { ensureEdit(ctrl).fgColor = ev.target.value; updateHeader(); renderExportTab(); };
+        $("nBg").oninput = function (ev) { ensureEdit(ctrl).bgColor = ev.target.value; updateHeader(); renderExportTab(); };
+      }
+
+      function renderTrashTab() {
+        var html = [];
+        state.edits.forEach(function (e, id) {
+          if (!e.deleted) return;
+          var c = findControl(id);
+          if (!c) return;
+          html.push(
+            '<div class="row" style="padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.06);">' +
+            '<div style="min-width:0;flex:1;"><div class="mono" style="color:#f8fafc;">' + escHtml(shortLabel(c)) + '</div>' +
+            '<div class="label mono">' + toDip(c.w) + '×' + toDip(c.h) + ' dip</div></div>' +
+            '<button type="button" class="btn primary" data-restore="' + id + '">恢复</button></div>'
+          );
+        });
+        dom.pTrash.innerHTML =
+          '<div class="card"><div class="row"><strong style="color:#f8fafc;">已标记删除的原生控件</strong></div>' +
+          (html.join("") || '<div class="label">暂无删除项。选中控件点「删除/隐藏」即可收入此处。</div>') + '</div>';
+        dom.pTrash.querySelectorAll("[data-restore]").forEach(function (btn) {
+          btn.onclick = function () {
+            var id = Number(btn.getAttribute("data-restore"));
+            var prev = cloneEdit(state.edits.get(id));
+            var ed = state.edits.get(id);
+            if (ed) ed.deleted = false;
+            pushUndo(id, prev);
+            renderAll();
+            showToast("已恢复控件");
+          };
+        });
+      }
+
+      function renderExportTab() {
+        var text = exportPatch();
+        var activeCount = getActiveEdits().length;
+        dom.pExport.innerHTML = [
+          '<div class="card">',
+          '  <div class="row"><strong style="color:#f8fafc;">原生 UI 改码单 (Markdown)</strong><span class="badge">' + activeCount + ' 项</span></div>',
+          '  <div class="label">顶部点击「💾 存改码单」会同时导出 <b>ui-patch.md</b> 与带编号标注图 <b>ui-patch-annotated.png</b>，一起发给多模态 AI 即可精准改源码。</div>',
+          '  <textarea id="nExportText" rows="15" readonly>' + escHtml(text) + '</textarea>',
+          '  <div class="grid2">',
+          '    <button type="button" class="btn primary" id="nCopyMd">复制改码单</button>',
+          '    <button type="button" class="btn" id="nDlPng">下载标注图</button>',
+          '  </div>',
+          '</div>'
+        ].join("");
+        $("nCopyMd").onclick = function () {
+          var content = exportPatch();
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(content).then(function () { showToast("已复制原生 UI 改码单"); });
+          } else {
+            var area = $("nExportText");
+            area.select();
+            try { document.execCommand("copy"); showToast("已复制改码单"); } catch (_) {}
+          }
+        };
+        $("nDlPng").onclick = function () {
+          var url = exportAnnotatedPng();
+          if (!url) return;
+          var a = document.createElement("a");
+          a.href = url;
+          a.download = "ui-patch-annotated.png";
+          a.click();
+          showToast("已下载标注图 ui-patch-annotated.png");
+        };
+      }
+
+      function switchTab(tab) {
+        state.activeTab = tab;
+        document.querySelectorAll(".tab").forEach(function (t) {
+          t.classList.toggle("active", t.getAttribute("data-tab") === tab);
+        });
+        dom.pInspect.classList.toggle("hidden", tab !== "inspect");
+        dom.pTrash.classList.toggle("hidden", tab !== "trash");
+        dom.pExport.classList.toggle("hidden", tab !== "export");
+        if (tab === "trash") renderTrashTab();
+        if (tab === "export") renderExportTab();
+      }
+
+      function renderAll() {
+        updateHeader();
+        renderOverlay();
+        renderInspectTab();
+        renderTrashTab();
+        renderExportTab();
+      }
+
+      function wireEvents() {
+        dom.modePick.onclick = function () { state.mode = "pick"; updateHeader(); };
+        dom.modeDraw.onclick = function () { state.mode = "draw"; state.hoveredId = 0; renderOverlay(); updateHeader(); };
+        dom.zoomFit.onclick = fitZoom;
+        dom.zoom100.onclick = function () { applyZoom(1); };
+        dom.zoom150.onclick = function () { applyZoom(1.5); };
+        dom.zoom200.onclick = function () { applyZoom(2); };
+        dom.btnUndo.onclick = undo;
+        dom.btnReset.onclick = resetAll;
+        document.querySelectorAll(".tab").forEach(function (t) {
+          t.onclick = function () { switchTab(t.getAttribute("data-tab")); };
+        });
+
+        dom.canvasScroll.addEventListener("wheel", function (ev) {
+          if (!ev.ctrlKey) return;
+          ev.preventDefault();
+          applyZoom(state.zoom * (ev.deltaY < 0 ? 1.15 : 0.87));
+        }, { passive: false });
+
+        dom.overlayLayer.addEventListener("mousemove", function (ev) {
+          if (!state.payload || state.mode !== "pick") return;
+          var pt = imgCoordsFromEvent(ev);
+          var hit = hitTestControl(pt.x, pt.y);
+          var nextId = hit ? hit.id : 0;
+          if (nextId !== state.hoveredId) {
+            state.hoveredId = nextId;
+            renderOverlay();
+          }
+        });
+
+        dom.overlayLayer.addEventListener("mousedown", function (ev) {
+          if (!state.payload || ev.button !== 0) return;
+          if (state.mode === "pick") {
+            var pt = imgCoordsFromEvent(ev);
+            var hit = hitTestControl(pt.x, pt.y);
+            state.selectedId = hit ? hit.id : 0;
+            if (hit) switchTab("inspect");
+            renderAll();
+            return;
+          }
+
+          // Freehand draw mode
+          ev.preventDefault();
+          var start = imgCoordsFromEvent(ev);
+          var drawBox = document.createElement("div");
+          drawBox.className = "ctrl-box ctrl-draw";
+          dom.overlayLayer.appendChild(drawBox);
+
+          function onMove(e) {
+            var cur = imgCoordsFromEvent(e);
+            var x = Math.min(start.x, cur.x);
+            var y = Math.min(start.y, cur.y);
+            var w = Math.abs(cur.x - start.x);
+            var h = Math.abs(cur.y - start.y);
+            drawBox.style.left = (x * state.zoom) + "px";
+            drawBox.style.top = (y * state.zoom) + "px";
+            drawBox.style.width = (w * state.zoom) + "px";
+            drawBox.style.height = (h * state.zoom) + "px";
+          }
+          function onUp(e) {
+            document.removeEventListener("mousemove", onMove, true);
+            document.removeEventListener("mouseup", onUp, true);
+            if (drawBox.parentNode) drawBox.parentNode.removeChild(drawBox);
+            var end = imgCoordsFromEvent(e);
+            var x = Math.round(Math.min(start.x, end.x));
+            var y = Math.round(Math.min(start.y, end.y));
+            var w = Math.round(Math.abs(end.x - start.x));
+            var h = Math.round(Math.abs(end.y - start.y));
+            if (w < 8 || h < 8) return;
+            var newId = state.nextCustomId++;
+            var custom = {
+              id: newId,
+              parentId: 0,
+              isCustom: true,
+              controlType: "CustomRegion",
+              className: "CustomRegion",
+              automationId: "region-" + (state.customControls.length + 1),
+              name: "",
+              x: x, y: y, w: w, h: h,
+              dipX: toDip(x), dipY: toDip(y), dipW: toDip(w), dipH: toDip(h),
+              depth: 0
+            };
+            state.customControls.push(custom);
+            ensureEdit(custom);
+            state.selectedId = newId;
+            state.mode = "pick";
+            switchTab("inspect");
+            renderAll();
+            showToast("已创建自由标注区域（可在右侧填说明或直接拖动）");
+          }
+          document.addEventListener("mousemove", onMove, true);
+          document.addEventListener("mouseup", onUp, true);
+        });
+
+        document.addEventListener("keydown", function (ev) {
+          if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && String(ev.key).toLowerCase() === "z") {
+            var ae = document.activeElement;
+            if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;
+            ev.preventDefault();
+            undo();
+          }
+        });
+
+        window.addEventListener("resize", fitZoom);
+      }
+
+      function init() {
+        dom.modePick = $("modePick");
+        dom.modeDraw = $("modeDraw");
+        dom.zoomFit = $("zoomFit");
+        dom.zoom100 = $("zoom100");
+        dom.zoom150 = $("zoom150");
+        dom.zoom200 = $("zoom200");
+        dom.zoomLabel = $("zoomLabel");
+        dom.metaBadge = $("metaBadge");
+        dom.btnUndo = $("btnUndo");
+        dom.btnReset = $("btnReset");
+        dom.bTrash = $("bTrash");
+        dom.bDiff = $("bDiff");
+        dom.pInspect = $("pInspect");
+        dom.pTrash = $("pTrash");
+        dom.pExport = $("pExport");
+        dom.canvasScroll = $("canvasScroll");
+        dom.stageBox = $("stageBox");
+        dom.shotImg = $("shotImg");
+        dom.overlayLayer = $("overlayLayer");
+        dom.arrowSvg = $("arrowSvg");
+        dom.toast = $("toast");
+
+        wireEvents();
+
+        fetch("./capture.json", { cache: "no-store" })
+          .then(function (r) { return r.json(); })
+          .then(function (payload) {
+            state.payload = payload;
+            state.controls = Array.isArray(payload.controls) ? payload.controls : [];
+            if (state.controls.length === 0) {
+              state.mode = "draw";
+            }
+            var img = new Image();
+            img.onload = function () {
+              loadedImg = img;
+              dom.shotImg.src = payload.imageDataUrl;
+              fitZoom();
+              renderAll();
+            };
+            img.src = payload.imageDataUrl;
+          })
+          .catch(function (err) {
+            dom.metaBadge.textContent = "加载失败: " + (err && err.message || err);
+          });
+      }
+
+      global.__AI_UI_TUNER__ = {
+        version: "1.1.0",
+        mode: "native",
+        open: function () { state.open = true; },
+        close: function () { state.open = false; },
+        toggle: function () { return state.open; },
+        isOpen: function () { return !!state.open; },
+        exportPatch: exportPatch,
+        exportAnnotatedPng: exportAnnotatedPng,
+        resetAll: resetAll,
+        undo: undo,
+        _state: state
+      };
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", init);
+      } else {
+        init();
+      }
+    })(window);
+  </script>
+</body>
+</html>

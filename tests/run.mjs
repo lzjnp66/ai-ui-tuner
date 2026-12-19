@@ -487,3 +487,95 @@ test("4. Demo, README, and global Antigravity Skill files are present and aligne
   assert.match(readme, /Ctrl\+Shift\+U/);
   assert.match(readme, /Manifest V3/);
 });
+
+test("5. v1.1.0 Shadow DOM / iframe selector piercing, Tailwind suggestions, freeze toggle, and dark/light override", () => {
+  const src = fs.readFileSync(path.join(root, "core", "ai-ui-tuner.js"), "utf8");
+  const { windowObj, htmlEl, card1 } = createFakeDom();
+
+  // Give card1 Tailwind classes and modify padding + border-radius
+  card1.classList.add("p-3", "rounded-md", "flex");
+
+  const ctx = vm.createContext({
+    window: windowObj,
+    document: windowObj.document,
+    globalThis: windowObj,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Math,
+    setTimeout,
+    clearTimeout
+  });
+
+  vm.runInContext(src, ctx);
+  const api = windowObj.__AI_UI_TUNER__;
+  assert.equal(api.version, "1.1.0");
+  api.open();
+
+  // Tailwind suggestion
+  api._state.selectedEl = card1;
+  api.open();
+  const host = htmlEl.children.find((c) => c.id === "ai-ui-tuner-host");
+  const padInput = host.shadowRoot.querySelector("#rPad");
+  padInput.value = "24";
+  padInput.onchange();
+  const radInput = host.shadowRoot.querySelector("#rRad");
+  radInput.value = "12";
+  radInput.onchange();
+  const patch = api.exportPatch();
+  assert.match(patch, /Tailwind 建议:.*p-6/);
+  assert.match(patch, /Tailwind 建议:.*rounded-xl/);
+
+  // Shadow DOM >>> selector piercing
+  const customHost = windowObj.document.createElement("gradio-app");
+  customHost.id = "my-gradio";
+  const fakeShadow = {
+    nodeType: 11,
+    host: customHost,
+    parentNode: null
+  };
+  const innerBtn = windowObj.document.createElement("button");
+  innerBtn.classList.add("primary");
+  innerBtn.parentNode = fakeShadow;
+  innerBtn.parentElement = null;
+  innerBtn.ownerDocument = windowObj.document;
+  assert.equal(api.buildSelector(innerBtn), "#my-gradio >>> button.primary");
+
+  // Freeze hover/mouseleave event interception
+  api.setFrozen(true);
+  assert.equal(api._state.frozen, true);
+  let stopped = false;
+  windowObj.document._emit("mouseleave", {
+    target: card1,
+    stopImmediatePropagation() { stopped = true; }
+  });
+  assert.equal(stopped, true);
+  api.setFrozen(false);
+
+  // Dark / Light / Auto theme override
+  api.setThemeOverride("dark");
+  assert.equal(htmlEl.classList.contains("dark"), true);
+  assert.equal(htmlEl.getAttribute("data-theme"), "dark");
+  assert.equal(htmlEl.style.getPropertyValue("color-scheme"), "dark");
+  api.setThemeOverride("light");
+  assert.equal(htmlEl.classList.contains("dark"), false);
+  assert.equal(htmlEl.getAttribute("data-theme"), "light");
+  api.setThemeOverride("auto");
+  assert.equal(htmlEl.getAttribute("data-theme"), null);
+  assert.equal(htmlEl.style.getPropertyValue("color-scheme"), "");
+});
+
+test("6. native-tuner.html exists, inline script parses cleanly, and exposes native API hooks", () => {
+  const nativePath = path.join(root, "desktop", "assets", "native-tuner.html");
+  assert.equal(fs.existsSync(nativePath), true, "desktop/assets/native-tuner.html must exist");
+  const html = fs.readFileSync(nativePath, "utf8");
+  const m = html.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(m && m[1], "native-tuner.html must contain inline script");
+  assert.doesNotThrow(() => new Function(m[1]));
+  assert.match(m[1], /__AI_UI_TUNER_NATIVE_MODE__/);
+  assert.match(m[1], /exportPatch/);
+  assert.match(m[1], /exportAnnotatedPng/);
+});

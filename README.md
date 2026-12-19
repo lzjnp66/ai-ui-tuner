@@ -1,37 +1,37 @@
-# AI UI Tuner · 通用前端 UI 悬浮调参工作台
+# AI UI Tuner · 通用前端 & 原生桌面 UI 调参工作台
 
-一个**零依赖、Shadow DOM 隔离**的通用前端 UI 调试与调参工作台，提供三种无缝使用方式：
+一个**零外部依赖**的通用 UI 调试与调参工作台，现已升级至 **v1.1.0**，同时覆盖 **Web / Python AI 前端** 与 **Windows 原生桌面软件**，提供三种使用方式：
 
-1. **V3 Windows 独立桌面软件（`AI-UI-Tuner.exe`）** — 双击运行，直接导入或拖入项目文件夹 / HTML 文件 / `localhost` URL，**无需改动目标项目任何代码**。
-2. **V2 Chrome / Edge 浏览器扩展（Manifest V3）** — 在任意网页点击扩展图标或按 `Ctrl+Shift+U` 直接呼出。
+1. **V3 Windows 独立桌面软件（`AI-UI-Tuner.exe`）** — 双击运行，零侵入拖入 Web/Python 项目，或直接抓取任意 Windows 原生桌面窗口（含置顶透明分层窗如 Loom 灵动岛）提取 UIA 控件树进行可视化标注调参。
+2. **V2 Chrome / Edge 浏览器扩展（Manifest V3）** — 在任意网页点击扩展图标或按 `Ctrl+Shift+U` 直接呼出（`Ctrl+Shift+F` 冻结悬停菜单）。
 3. **V1 单文件内核（`core/ai-ui-tuner.js`）** — 一行 `<script>` 挂载到任何 Web / Electron / Tauri / WebView2 项目。
 
-调完一键导出结构化的 **AI 精准改码单（Markdown Diff）**，粘贴回对话即可让 AI 精准落回源码。
+调完一键导出结构化的 **AI 精准改码单（`ui-patch.md`）**；原生窗口模式还会同步导出带编号标注的高清图 **`ui-patch-annotated.png`**。
 
 ---
 
-## 支持哪些前端项目？（与边界说明）
+## 支持哪些 UI 项目？（v1.1.0 兼容矩阵）
 
-| 前端技术栈 | 是否支持 | 接入方式 |
+| UI 技术栈 | 是否支持 | 接入方式 |
 | --- | --- | --- |
-| **纯 HTML / CSS / 原生 JS** | ✅ 完美支持 | 拖入文件夹或 `.html` 文件到 `AI-UI-Tuner.exe`，内置静态服务即开即调 |
-| **React / Vue / Svelte / Solid / Next.js / Nuxt / Vite / Tailwind** | ✅ 完美支持 | 拖入工程文件夹自动 `npm run dev`（或填 `localhost` 端口），还能自动抓 React/Vue 组件名与源码行号 |
-| **WebView2 / Electron / Tauri 桌面应用前端**（如企鹅壁纸 `ui/`） | ✅ 完美支持 | 拖入 `ui/` 目录直接调（可开「底图模拟」预览透明效果），或临时挂载 `core/ai-ui-tuner.js` |
-| **已部署的任意网站 / 后台原型** | ✅ 完美支持 | 用 V2 浏览器扩展或桌面端输入 URL 直接注入调参 |
-| **Canvas / WebGL 游戏画面（内部像素）** | ⚠️ 仅调外层容器 | 可调外部 HUD / 菜单 DOM，无法拆解 Canvas 内部绘制像素 |
-| **纯原生非 Web UI**（WPF XAML / WinUI / Qt Widgets / Flutter 桌面 / Unity） | ❌ 不支持 | 这套内核基于浏览器 DOM 与 CSS，仅服务 Web 技术栈界面 |
+| **纯 HTML / CSS / 原生 JS / SPA `dist/`** | ✅ 完美支持 | 拖入文件夹或 `.html` 文件到 `AI-UI-Tuner.exe`，内置静态服务默认开启 **SPA History 路由回退** 与可选 **`/api` 反向代理** |
+| **React / Vue / Svelte / Solid / Next.js / Nuxt / Vite / Tailwind** | ✅ 完美支持 | 自动识别 **`npm` / `pnpm` / `yarn` / `bun`** 及 `dev/start/serve/preview` 脚本；自动探测 React/Vue 组件源码行号与 **Tailwind 类名建议** |
+| **Python AI 前端（Streamlit / Gradio / Flask / FastAPI / NiceGUI / Dash）** | ✅ 完美支持 | 直接拖入目录或 `.py` 文件，自动检测 `.venv` / `venv` 启动并改写 `0.0.0.0` URL |
+| **Web Components / Storybook（Shadow DOM & 同源 `<iframe>`）** | ✅ 完美支持 | `core/ai-ui-tuner.js` 递归穿透开放 Shadow DOM 与同源 iframe，输出 `>>>` 语义路径 |
+| **WebView2 / Electron / Tauri / Chrome 扩展 / 小程序 H5** | ✅ 完美支持 | 顶部「**壳**」下拉框一键切换防崩溃模拟垫片（默认自动屏蔽 `chrome.webview`） |
+| **Windows 原生桌面 UI（WPF 灵动岛、WinUI、WinForms、PyQt、Tkinter、Qt、Flutter）** | ✅ 可视化批注支持 | 点击「**🪟 抓桌面窗口**」列出并抓取窗口（含无任务栏置顶透明窗），自动提取 **Windows UIA 控件树** 并按 DPI 换算 **逻辑 DIP**，支持拖拽移位/缩放/改字/删隐/自由框选并双文件导出 `ui-patch.md` + `ui-patch-annotated.png` |
+| **Canvas / WebGL / 无 UIA 节点自绘区域** | ✅ 自由框选批注 | 切换「**➕ 自由框选区域**」或粘贴剪贴板截图，直接框选标注并导出带编号图与改码单 |
 
 ---
 
-## 核心能力
+## 核心能力（v1.1.0）
 
-- **Shadow DOM 彻底隔离**：悬浮面板与高亮框全部挂载于独立 Shadow Root，绝不污染原页面样式。
-- **元素点选与层级导航**：悬停显示元素标签与实时尺寸，点击选中后支持一键 `选父级 ↑` / `选子级 ↓` 与拖拽右下角手柄调宽高。
-- **原地双击改文案**：双击页面上任意文字直接编辑，自动记录 `选择器 / 组件路径: 原文 -> 新文`。
-- **删隐、调序与回收站**：一键隐藏/删除不需要的区块、同级元素前后换位，误删可随时在「回收站」恢复，支持 `Ctrl+Z` 撤销与「全部重置」。
-- **自动扫描主题 CSS 变量**：自动抓取页面 `:root` 下的全部 `--*` 变量，色值自动匹配取色器、长度自动匹配滑块。
-- **视口切换与透明底图模拟**（桌面端专享）：顶部一键切换 `自适应 / 1440 / 1280 / 手机390`，以及「底图模拟」开关（方便调试透明玻璃 UI）。
-- **AI 精准改码单导出**：只导出实际变更的 Diff，附带语义选择器与 React/Vue 组件源码定位，支持一键复制或保存 `ui-patch.md`。
+- **多生态零配置启动器**：支持 `npm/pnpm/yarn/bun`、monorepo 父级 `node_modules`、Python Web UI 自动识别，并提供「**⚙️ 启动/代理**」自定义命令与 `/api` 本地反代配置弹窗。
+- **跨端壳环境模拟垫片**：一键切换 `自动 Web` / `Electron 垫片` / `Tauri 垫片` / `Chrome 扩展` / `小程序 H5`，避免前端因缺少原生 IPC 桥白屏报错。
+- **Shadow DOM / 同源 `<iframe>` 穿透**：递归 `elementFromPoint` 穿透点选与高亮框跨文档偏移对齐，自动生成 `>>>` 语义选择器。
+- **Tailwind 类名反推**：检测到 Tailwind 元素时，改码单自动附注 `Tailwind 建议: p-4 -> p-6`、`rounded-md -> rounded-xl` 等映射。
+- **动态态冻结与明暗主题切换**：按 **`Ctrl+Shift+F`**（或点 `❄️ 冻结`）冻结悬停菜单、Tooltip 和下拉弹窗；「主题」页一键强切 `跟随原页` / `强制 Dark` / `强制 Light`。
+- **原生桌面窗口抓图 + UIA 控件树**：零新增依赖调用 .NET 4.8 系统自带 UI Automation 与 DWM 抓图，支持 `WS_EX_LAYERED` 透明分层窗、屏幕十字准星拾取、剪贴板/图片导入、拖拽矢量箭头预览及离屏高清标注 PNG 导出。
 
 ---
 
@@ -39,17 +39,16 @@
 
 ### 方式一：Windows 桌面独立软件（推荐）
 
-前往 [GitHub Releases](https://github.com/lzjnp66/ai-ui-tuner/releases) 下载 `AI-UI-Tuner-v1.0.0-win-x64.zip` 解压，双击 `AI-UI-Tuner.exe`：
-- **直接拖入**任意前端项目文件夹或 `.html` 文件到窗口；
-- 或点击顶部 **「📂 导入项目」** / **「📄 打开 HTML」** / 输入 `http://localhost:5173`；
-- 调试完成后点击顶部 **「📋 复制改码单」** 或 **「💾 存改码单」** 交给 AI 写回源码。
+前往 [GitHub Releases](https://github.com/lzjnp66/ai-ui-tuner/releases) 下载 `AI-UI-Tuner-v1.1.0-win-x64.zip` 解压，双击 `AI-UI-Tuner.exe`：
+- **Web / Python 项目**：直接拖入项目文件夹、`.html` 或 `.py` 文件，或点击「**⚙️ 启动/代理**」自定义命令与 `/api` 转发；
+- **原生桌面窗口（如 Loom 灵动岛）**：点击「**🪟 抓桌面窗口**」选中目标或点屏幕拾取，在画布上点选 UIA 控件/自由框选调整后，点击「**💾 存改码单**」同步导出 `ui-patch.md` + `ui-patch-annotated.png`。
 
 ### 方式二：Chrome / Edge 浏览器扩展（Manifest V3）
 
 1. 打开 `chrome://extensions` 或 `edge://extensions`
 2. 开启右上角 **「开发者模式」**
 3. 点击 **「加载已解压的扩展程序」**，选择 `extension/` 目录
-4. 在任意网页点击扩展图标或按 **`Ctrl+Shift+U`** 即可呼出
+4. 在任意网页点击扩展图标或按 **`Ctrl+Shift+U`** 呼出（**`Ctrl+Shift+F`** 冻结动态菜单）
 
 ### 方式三：V1 单文件临时挂载
 
@@ -70,9 +69,11 @@
 ```text
 ai-ui-tuner/
 ├── core/
-│   └── ai-ui-tuner.js       # V1 核心内核（零依赖单文件 Shadow DOM 工作台）
-├── desktop/                 # V3 Windows 独立桌面软件 (WPF + WebView2)
-│   ├── src/
+│   └── ai-ui-tuner.js       # V1 核心内核（Shadow DOM/iframe 穿透、Tailwind、冻结、主题切换）
+├── desktop/                 # V3 Windows 独立桌面软件 (.NET 4.8 WPF + WebView2 + UIA)
+│   ├── src/                 # MainWindow / StaticServer / DevServerRunner / BridgeShims / NativeWindowCapture / Dialogs
+│   ├── assets/
+│   │   └── native-tuner.html # 原生窗口视觉批注与标注图导出画布
 │   ├── lib/
 │   └── build.cmd            # 一键编译脚本（产出 desktop/bin/AI-UI-Tuner.exe）
 ├── extension/               # V2 Manifest V3 浏览器扩展
@@ -91,15 +92,21 @@ ai-ui-tuner/
 ## 编译与测试
 
 ```bat
-:: 编译 Windows 桌面端
-desktop\build.cmd
-
-:: 运行桌面端自测
-desktop\bin\AI-UI-Tuner.exe --self-test
-
-:: 打包绿色发布包
-python -X utf8 scripts/pack-release.py
+:: 同步 V1 内核到 Chrome 扩展
+node scripts/sync.mjs
 
 :: 运行 JS 与扩展单元测试
 node --test --test-timeout=15000 tests/run.mjs
+
+:: 编译 Windows 桌面端
+desktop\build.cmd
+
+:: 运行桌面端全量自测（多生态识别、SPA 回退、API 反代、403 防穿越、UIA 枚举）
+desktop\bin\AI-UI-Tuner.exe --self-test
+
+:: 运行 WebView2 冒烟测试
+desktop\bin\AI-UI-Tuner.exe --smoke-webview e:\workspace\penguin-wall2
+
+:: 打包绿色发布包
+python -X utf8 scripts/pack-release.py
 ```

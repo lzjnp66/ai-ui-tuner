@@ -3,12 +3,13 @@ import os
 import zipfile
 
 
-VERSION = "v1.0.1"
+VERSION = "v1.1.0"
 
 
 def add_dir(zf: zipfile.ZipFile, src_dir: str, arc_prefix: str) -> int:
     count = 0
-    for dirpath, _, filenames in os.walk(src_dir):
+    for dirpath, dirnames, filenames in os.walk(src_dir):
+        dirnames[:] = [d for d in sorted(dirnames) if d != "webview2-data"]
         for fn in sorted(filenames):
             full = os.path.join(dirpath, fn)
             rel = os.path.relpath(full, src_dir)
@@ -24,6 +25,9 @@ def main() -> None:
     exe_path = os.path.join(bin_dir, "AI-UI-Tuner.exe")
     if not os.path.isfile(exe_path):
         raise FileNotFoundError(f"Missing {exe_path}; run desktop/build.cmd first.")
+    native_html = os.path.join(bin_dir, "native-tuner.html")
+    if not os.path.isfile(native_html):
+        raise FileNotFoundError(f"Missing {native_html}; ensure desktop/build.cmd copied native-tuner.html.")
 
     release_dir = os.path.join(root, "release")
     os.makedirs(release_dir, exist_ok=True)

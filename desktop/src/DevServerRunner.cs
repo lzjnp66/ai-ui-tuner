@@ -8,7 +8,7 @@ namespace AiUiTuner
     internal sealed class DevServerRunner : IDisposable
     {
         private static readonly Regex AnsiRegex = new Regex(@"\x1B\[[0-9;]*[a-zA-Z]", RegexOptions.Compiled);
-        private static readonly Regex UrlRegex = new Regex(@"https?://(localhost|127\.0\.0\.1|\[::1\]):\d+[^\s""'<>]*", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex UrlRegex = new Regex(@"https?://(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d+[^\s""'<>]*", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private Process _proc;
         private bool _urlEmitted;
@@ -28,12 +28,19 @@ namespace AiUiTuner
 
         public void Start(string workDir, string scriptName)
         {
+            string cmd = "npm run " + (string.IsNullOrEmpty(scriptName) ? "dev" : scriptName);
+            StartCommand(workDir, cmd);
+        }
+
+        public void StartCommand(string workDir, string commandLine)
+        {
             Stop();
             _urlEmitted = false;
 
+            string safeCmd = string.IsNullOrEmpty(commandLine) ? "npm run dev" : commandLine.Trim();
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = "cmd.exe";
-            psi.Arguments = "/c npm run " + (string.IsNullOrEmpty(scriptName) ? "dev" : scriptName);
+            psi.Arguments = "/c " + safeCmd;
             psi.WorkingDirectory = workDir;
             psi.UseShellExecute = false;
             psi.CreateNoWindow = true;
@@ -74,6 +81,7 @@ namespace AiUiTuner
                 {
                     _urlEmitted = true;
                     string url = m.Value.TrimEnd('/', '.', ',');
+                    url = url.Replace("://0.0.0.0:", "://127.0.0.1:");
                     if (OnUrlDetected != null) OnUrlDetected(url);
                 }
             }

@@ -1,7 +1,7 @@
 /*!
- * AI UI Tuner v1.0.1
+ * AI UI Tuner v1.1.0
  * Universal zero-dependency Shadow DOM UI adjustment workbench for AI-generated frontends.
- * Shortcut: Ctrl+Shift+U (toggle) | Esc (cancel pick/edit) | Ctrl+Z (undo)
+ * Shortcut: Ctrl+Shift+U (toggle) | Ctrl+Shift+F (freeze hover/menu) | Esc (cancel pick/edit) | Ctrl+Z (undo)
  */
 (function (global) {
   "use strict";
@@ -15,11 +15,13 @@
   }
 
   var HOST_ID = "ai-ui-tuner-host";
-  var VERSION = "1.0.1";
+  var VERSION = "1.1.0";
 
   var state = {
     open: false,
     picking: true,
+    frozen: false,
+    themeOverride: "auto",    // auto | dark | light
     activeTab: "element", // element | theme | trash | export
     selectedEl: null,
     hoveredEl: null,
@@ -35,6 +37,9 @@
     panelPos: null            // { left, top }
   };
 
+  var origThemeSnap = null;
+  var wiredIframeDocs = new Set();
+
   var hostEl = null;
   var shadow = null;
   var ui = {};
@@ -47,10 +52,20 @@
       return node === hostEl;
     }
     var cur = node;
-    while (cur) {
+    var guard = 0;
+    while (cur && guard < 120) {
       if (cur === hostEl) return true;
       if (cur.dataset && cur.dataset.aiUiTuner === "true") return true;
-      cur = cur.parentNode;
+      if (cur.parentNode) {
+        cur = cur.parentNode;
+      } else if (cur.host) {
+        cur = cur.host;
+      } else if (cur.ownerDocument && cur.ownerDocument !== doc && cur.ownerDocument.defaultView && cur.ownerDocument.defaultView.frameElement) {
+        cur = cur.ownerDocument.defaultView.frameElement;
+      } else {
+        break;
+      }
+      guard++;
     }
     return false;
   }
@@ -95,54 +110,186 @@
     return idx;
   }
 
-  function buildSelector(el) {
-    if (!el || el.nodeType !== 1) return "";
-    if (el.id && /^[A-Za-z_][\w-]*$/.test(el.id)) {
-      return "#" + el.id;
+  function buildSimpleSegment(cur) {
+    if (cur.id && /^[A-Za-z_][\w-]*$/.test(cur.id)) {
+      return { text: "#" + cur.id, stop: true };
     }
+    var testId = cur.getAttribute ? cur.getAttribute("data-testid") : null;
+    if (testId) {
+      return { text: '[data-testid="' + testId.replace(/"/g, '\\"') + '"]', stop: true };
+    }
+    var tag = (cur.tagName || "div").toLowerCase();
+    var seg = tag;
+    var clsList = [];
+    if (cur.classList && cur.classList.length) {
+      for (var i = 0; i < cur.classList.length && clsList.length < 2; i++) {
+        var cn = cur.classList[i];
+        if (cn && !/^(hover|active|focus|selected|open|show|hidden|ng-|css-)/.test(cn) && cn.length < 32) {
+          clsList.push(cn);
+        }
+      }
+    }
+    if (clsList.length) {
+      seg += "." + clsList.join(".");
+    } else if (cur.parentElement) {
+      var sameTag = 0;
+      var nth = 1;
+      var ch = cur.parentElement.children;
+      for (var j = 0; j < ch.length; j++) {
+        if ((ch[j].tagName || "").toLowerCase() === tag) {
+          sameTag++;
+          if (ch[j] === cur) nth = sameTag;
+        }
+      }
+      if (sameTag > 1) seg += ":nth-of-type(" + nth + ")";
+    }
+    return { text: seg, stop: false };
+  }
+
+  function buildSelectorChain(el) {
     var parts = [];
     var cur = el;
     var depth = 0;
-    while (cur && cur.nodeType === 1 && cur !== doc.documentElement && depth < 5) {
-      if (cur.id && /^[A-Za-z_][\w-]*$/.test(cur.id)) {
-        parts.unshift("#" + cur.id);
+    while (cur && cur.nodeType === 1 && depth < 5) {
+      var owner = cur.ownerDocument || doc;
+      if (cur === owner.documentElement) break;
+      var segInfo = buildSimpleSegment(cur);
+      parts.unshift(segInfo.text);
+      if (segInfo.stop) break;
+      if (cur.parentElement) {
+        cur = cur.parentElement;
+        depth++;
+        continue;
+      }
+      if (cur.parentNode && cur.parentNode.nodeType === 11 && cur.parentNode.host) {
+        var hostSel = buildSelector(cur.parentNode.host);
+        if (hostSel) return hostSel + " >>> " + parts.join(" > ");
         break;
       }
-      var testId = cur.getAttribute ? cur.getAttribute("data-testid") : null;
-      if (testId) {
-        parts.unshift('[data-testid="' + testId.replace(/"/g, '\\"') + '"]');
+      if (owner !== doc && owner.defaultView && owner.defaultView.frameElement) {
+        var frameSel = buildSelector(owner.defaultView.frameElement);
+        if (frameSel) return frameSel + " >>> " + parts.join(" > ");
         break;
       }
-      var tag = (cur.tagName || "div").toLowerCase();
-      var seg = tag;
-      var clsList = [];
-      if (cur.classList && cur.classList.length) {
-        for (var i = 0; i < cur.classList.length && clsList.length < 2; i++) {
-          var cn = cur.classList[i];
-          if (cn && !/^(hover|active|focus|selected|open|show|hidden|ng-|css-)/.test(cn) && cn.length < 32) {
-            clsList.push(cn);
-          }
-        }
-      }
-      if (clsList.length) {
-        seg += "." + clsList.join(".");
-      } else if (cur.parentElement) {
-        var sameTag = 0;
-        var nth = 1;
-        var ch = cur.parentElement.children;
-        for (var j = 0; j < ch.length; j++) {
-          if ((ch[j].tagName || "").toLowerCase() === tag) {
-            sameTag++;
-            if (ch[j] === cur) nth = sameTag;
-          }
-        }
-        if (sameTag > 1) seg += ":nth-of-type(" + nth + ")";
-      }
-      parts.unshift(seg);
-      cur = cur.parentElement;
-      depth++;
+      break;
     }
     return parts.join(" > ");
+  }
+
+  function buildSelector(el) {
+    if (!el || el.nodeType !== 1) return "";
+    var owner = el.ownerDocument || doc;
+    var inShadow = false;
+    var p = el;
+    var guard = 0;
+    while (p && guard < 40) {
+      if (p.parentNode && p.parentNode.nodeType === 11 && p.parentNode.host) {
+        inShadow = true;
+        break;
+      }
+      if (!p.parentElement && p.parentNode && p.parentNode.nodeType !== 1) break;
+      p = p.parentElement || p.parentNode;
+      guard++;
+    }
+    if (!inShadow && owner === doc) {
+      if (el.id && /^[A-Za-z_][\w-]*$/.test(el.id)) {
+        return "#" + el.id;
+      }
+    }
+    return buildSelectorChain(el);
+  }
+
+  function getViewportRect(el) {
+    if (!el || typeof el.getBoundingClientRect !== "function") {
+      return { left: 0, top: 0, width: 0, height: 0 };
+    }
+    var r = el.getBoundingClientRect();
+    var left = r.left || 0;
+    var top = r.top || 0;
+    var curDoc = el.ownerDocument || doc;
+    var hops = 0;
+    while (curDoc && curDoc !== doc && hops < 8) {
+      var frame = null;
+      try {
+        frame = curDoc.defaultView ? curDoc.defaultView.frameElement : null;
+      } catch (_) {
+        break;
+      }
+      if (!frame || typeof frame.getBoundingClientRect !== "function") break;
+      var fr = frame.getBoundingClientRect();
+      left += fr.left || 0;
+      top += fr.top || 0;
+      curDoc = frame.ownerDocument || null;
+      hops++;
+    }
+    return { left: left, top: top, width: r.width || 0, height: r.height || 0 };
+  }
+
+  function deepElementFromPoint(clientX, clientY) {
+    if (typeof doc.elementFromPoint !== "function") return null;
+    var curDoc = doc;
+    var x = clientX;
+    var y = clientY;
+    var hit = null;
+    try {
+      hit = curDoc.elementFromPoint(x, y);
+    } catch (_) {
+      return null;
+    }
+    var hops = 0;
+    while (hit && hops < 12) {
+      if (isHostNode(hit)) return hit;
+      if (hit.shadowRoot && typeof hit.shadowRoot.elementFromPoint === "function") {
+        var inner = null;
+        try { inner = hit.shadowRoot.elementFromPoint(x, y); } catch (_) { inner = null; }
+        if (!inner || inner === hit) break;
+        hit = inner;
+        hops++;
+        continue;
+      }
+      if ((hit.tagName || "").toUpperCase() === "IFRAME") {
+        var fDoc = null;
+        try { fDoc = hit.contentDocument; } catch (_) { fDoc = null; }
+        if (!fDoc || typeof fDoc.elementFromPoint !== "function") break;
+        var fr = hit.getBoundingClientRect();
+        x = x - (fr.left || 0);
+        y = y - (fr.top || 0);
+        var fHit = null;
+        try { fHit = fDoc.elementFromPoint(x, y); } catch (_) { fHit = null; }
+        if (!fHit) break;
+        hit = fHit;
+        hops++;
+        continue;
+      }
+      break;
+    }
+    return hit;
+  }
+
+  function resolveEventTarget(e, fallbackEl) {
+    if (!e) return fallbackEl || null;
+    if (typeof e.clientX === "number" && typeof e.clientY === "number") {
+      var owner = (e.target && e.target.ownerDocument) || doc;
+      var cx = e.clientX;
+      var cy = e.clientY;
+      if (owner !== doc && owner.defaultView && owner.defaultView.frameElement) {
+        var f = owner.defaultView.frameElement;
+        var fr = getViewportRect(f);
+        cx += fr.left;
+        cy += fr.top;
+      }
+      var deep = deepElementFromPoint(cx, cy);
+      if (deep && !isHostNode(deep)) return deep;
+    }
+    if (typeof e.composedPath === "function") {
+      try {
+        var path = e.composedPath();
+        if (path && path.length && path[0] && path[0].nodeType === 1 && !isHostNode(path[0])) {
+          return path[0];
+        }
+      } catch (_) {}
+    }
+    return fallbackEl || e.target || null;
   }
 
   function probeFramework(el) {
@@ -226,6 +373,140 @@
   function parseBlurPx(val) {
     var m = String(val || "").match(/blur\(\s*(\d+(?:\.\d+)?)px\s*\)/i);
     return m ? Math.round(parseFloat(m[1])) : 0;
+  }
+
+  /* ------------------------------------------------------------------ Tailwind Mapping */
+  var TW_SPACE_SCALE = {
+    0: "0", 2: "0.5", 4: "1", 6: "1.5", 8: "2", 10: "2.5", 12: "3", 14: "3.5",
+    16: "4", 20: "5", 24: "6", 28: "7", 32: "8", 36: "9", 40: "10", 44: "11",
+    48: "12", 56: "14", 64: "16", 80: "20", 96: "24"
+  };
+  var TW_RADIUS_SCALE = {
+    0: "none", 2: "sm", 4: "", 6: "md", 8: "lg", 12: "xl", 16: "2xl", 24: "3xl", 9999: "full"
+  };
+  var TW_TEXT_SCALE = {
+    12: "xs", 14: "sm", 16: "base", 18: "lg", 20: "xl", 24: "2xl", 30: "3xl", 36: "4xl", 48: "5xl"
+  };
+  var TW_BLUR_SCALE = {
+    0: "none", 4: "sm", 8: "", 12: "md", 16: "lg", 24: "xl", 40: "2xl", 64: "3xl"
+  };
+  var TW_CLASS_RE = /^(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|w|h|min-w|max-w|text|bg|border|rounded|flex|grid|items|justify|opacity|backdrop-blur|shadow|space-)-/;
+
+  function isTailwindElement(el) {
+    if (!el || !el.classList || !el.classList.length) return false;
+    var hits = 0;
+    for (var i = 0; i < el.classList.length; i++) {
+      var cn = el.classList[i];
+      if (cn === "flex" || cn === "grid" || cn === "rounded" || cn === "border" || TW_CLASS_RE.test(cn)) {
+        hits++;
+        if (hits >= 1) return true;
+      }
+    }
+    return false;
+  }
+
+  function suggestTailwindClass(prop, val, el) {
+    if (!val || val === "(unset)") return "";
+    var p = String(prop || "").toLowerCase();
+    if (p === "padding" || p === "margin" || p === "gap") {
+      var prefix = p === "padding" ? "p" : (p === "margin" ? "m" : "gap");
+      var px = parsePx(val, NaN);
+      if (isNaN(px)) return "";
+      var tok = Object.prototype.hasOwnProperty.call(TW_SPACE_SCALE, px) ? TW_SPACE_SCALE[px] : null;
+      return tok != null ? (prefix + "-" + tok) : (prefix + "-[" + px + "px]");
+    }
+    if (p === "border-radius") {
+      var rpx = parsePx(val, NaN);
+      if (isNaN(rpx)) return "";
+      if (Object.prototype.hasOwnProperty.call(TW_RADIUS_SCALE, rpx)) {
+        var rTok = TW_RADIUS_SCALE[rpx];
+        return rTok === "" ? "rounded" : ("rounded-" + rTok);
+      }
+      return "rounded-[" + rpx + "px]";
+    }
+    if (p === "font-size") {
+      var fpx = parsePx(val, NaN);
+      if (isNaN(fpx)) return "";
+      return Object.prototype.hasOwnProperty.call(TW_TEXT_SCALE, fpx) ? ("text-" + TW_TEXT_SCALE[fpx]) : ("text-[" + fpx + "px]");
+    }
+    if (p === "opacity") {
+      var opNum = parseFloat(val);
+      if (isNaN(opNum)) return "";
+      var pct = Math.round(opNum * 100);
+      if (pct % 5 === 0 && pct >= 0 && pct <= 100) return "opacity-" + pct;
+      return "opacity-[" + opNum.toFixed(2) + "]";
+    }
+    if (p === "backdrop-filter") {
+      var bpx = parseBlurPx(val);
+      if (Object.prototype.hasOwnProperty.call(TW_BLUR_SCALE, bpx)) {
+        var bTok = TW_BLUR_SCALE[bpx];
+        return bTok === "" ? "backdrop-blur" : ("backdrop-blur-" + bTok);
+      }
+      return "backdrop-blur-[" + bpx + "px]";
+    }
+    if (p === "width" || p === "height") {
+      var dpx = parsePx(val, NaN);
+      if (isNaN(dpx)) return "";
+      return (p === "width" ? "w" : "h") + "-[" + dpx + "px]";
+    }
+    if (p === "color" || p === "background-color") {
+      var hex = rgbToHex(val);
+      if (hex) return (p === "color" ? "text" : "bg") + "-[" + hex + "]";
+    }
+    return "";
+  }
+
+  /* ------------------------------------------------------------------ Theme Override & Freeze */
+  function captureOrigThemeSnap() {
+    if (origThemeSnap || !doc.documentElement) return;
+    var rootEl = doc.documentElement;
+    origThemeSnap = {
+      hadDark: !!(rootEl.classList && rootEl.classList.contains("dark")),
+      dataTheme: rootEl.getAttribute ? rootEl.getAttribute("data-theme") : null,
+      colorScheme: rootEl.style ? rootEl.style.getPropertyValue("color-scheme") : ""
+    };
+  }
+
+  function setThemeOverride(mode) {
+    var rootEl = doc.documentElement;
+    if (!rootEl) return;
+    captureOrigThemeSnap();
+    var m = (mode === "dark" || mode === "light") ? mode : "auto";
+    state.themeOverride = m;
+    if (m === "dark") {
+      if (rootEl.classList) rootEl.classList.add("dark");
+      if (rootEl.setAttribute) rootEl.setAttribute("data-theme", "dark");
+      if (rootEl.style) rootEl.style.setProperty("color-scheme", "dark");
+    } else if (m === "light") {
+      if (rootEl.classList) rootEl.classList.remove("dark");
+      if (rootEl.setAttribute) rootEl.setAttribute("data-theme", "light");
+      if (rootEl.style) rootEl.style.setProperty("color-scheme", "light");
+    } else if (origThemeSnap) {
+      if (rootEl.classList) {
+        if (origThemeSnap.hadDark) rootEl.classList.add("dark");
+        else rootEl.classList.remove("dark");
+      }
+      if (rootEl.setAttribute && rootEl.removeAttribute) {
+        if (origThemeSnap.dataTheme != null) rootEl.setAttribute("data-theme", origThemeSnap.dataTheme);
+        else rootEl.removeAttribute("data-theme");
+      }
+      if (rootEl.style) {
+        if (origThemeSnap.colorScheme) rootEl.style.setProperty("color-scheme", origThemeSnap.colorScheme);
+        else rootEl.style.removeProperty("color-scheme");
+      }
+    }
+    if (ui.pTheme && !ui.pTheme.classList.contains("hidden")) {
+      var sEl = shadow && shadow.querySelector("#varSearch");
+      renderThemeTab(sEl ? sEl.value : "");
+    }
+  }
+
+  function setFrozen(on) {
+    state.frozen = !!on;
+    updateButtons();
+    if (ui.toast) {
+      showToast(state.frozen ? "已冻结悬停/菜单状态（可安心点选弹窗）" : "已解除页面状态冻结");
+    }
   }
 
   /* ------------------------------------------------------------------ CSS Variable Scanner */
@@ -542,6 +823,10 @@
     });
     state.cssVarEdits.clear();
 
+    if (origThemeSnap) {
+      setThemeOverride("auto");
+    }
+    state.frozen = false;
     state.reorders = [];
     state.undoStack = [];
     renderAll();
@@ -589,9 +874,20 @@
     if (state.styleEdits.size > 0) {
       lines.push("## 4. 元素样式与尺寸微调");
       state.styleEdits.forEach(function (se) {
+        var useTw = isTailwindElement(se.el);
         lines.push("- " + formatAnchor(se.selector, se.framework) + ":");
         se.props.forEach(function (pInfo, prop) {
-          lines.push("  - `" + prop + "`: `" + pInfo.orig + "` -> `" + pInfo.next + "`");
+          var twHint = "";
+          if (useTw) {
+            var twNext = suggestTailwindClass(prop, pInfo.next, se.el);
+            var twOrig = suggestTailwindClass(prop, pInfo.orig, se.el);
+            if (twNext) {
+              twHint = twOrig && twOrig !== twNext
+                ? (" (Tailwind 建议: `" + twOrig + "` -> `" + twNext + "`)")
+                : (" (Tailwind 建议: `" + twNext + "`)");
+            }
+          }
+          lines.push("  - `" + prop + "`: `" + pInfo.orig + "` -> `" + pInfo.next + "`" + twHint);
         });
       });
       lines.push("");
@@ -676,7 +972,8 @@
       '  <div class="hd">',
       '    <div class="hd-title"><span class="pill-dot"></span><span>AI UI 调参工作台</span></div>',
       '    <div class="hd-ops">',
-      '      <button type="button" class="btn active" id="tPick">🎯 点选元素: 开</button>',
+      '      <button type="button" class="btn active" id="tPick">🎯 点选: 开</button>',
+      '      <button type="button" class="btn" id="tFreeze" title="冻结悬停/下拉弹窗 (Ctrl+Shift+F)">❄️ 冻结</button>',
       '      <button type="button" class="btn" id="tUndo" disabled>撤销</button>',
       '      <button type="button" class="btn" id="tClose" title="收起 (Ctrl+Shift+U)">×</button>',
       '    </div>',
@@ -707,6 +1004,7 @@
     ui.panel = shadow.querySelector(".panel");
     ui.hd = shadow.querySelector(".hd");
     ui.tPick = shadow.querySelector("#tPick");
+    ui.tFreeze = shadow.querySelector("#tFreeze");
     ui.tUndo = shadow.querySelector("#tUndo");
     ui.tClose = shadow.querySelector("#tClose");
     ui.bTrash = shadow.querySelector("#bTrash");
@@ -738,7 +1036,7 @@
       ui.hoverBox.classList.add("hidden");
     } else {
       try {
-        var hr = state.hoveredEl.getBoundingClientRect();
+        var hr = getViewportRect(state.hoveredEl);
         ui.hoverBox.style.left = hr.left + "px";
         ui.hoverBox.style.top = hr.top + "px";
         ui.hoverBox.style.width = hr.width + "px";
@@ -754,7 +1052,7 @@
       ui.selectBox.classList.add("hidden");
     } else {
       try {
-        var sr = state.selectedEl.getBoundingClientRect();
+        var sr = getViewportRect(state.selectedEl);
         ui.selectBox.style.left = sr.left + "px";
         ui.selectBox.style.top = sr.top + "px";
         ui.selectBox.style.width = sr.width + "px";
@@ -779,7 +1077,11 @@
   function updateButtons() {
     if (!ui.tPick) return;
     ui.tPick.classList.toggle("active", state.picking);
-    ui.tPick.textContent = state.picking ? "🎯 点选元素: 开" : "👆 正常操作";
+    ui.tPick.textContent = state.picking ? "🎯 点选: 开" : "👆 正常操作";
+    if (ui.tFreeze) {
+      ui.tFreeze.classList.toggle("active", state.frozen);
+      ui.tFreeze.textContent = state.frozen ? "❄️ 已冻结" : "❄️ 冻结";
+    }
     ui.tUndo.disabled = state.undoStack.length === 0;
     ui.bTrash.textContent = String(state.deletedNodes.size);
     ui.bDiff.textContent = String(countTotalChanges());
@@ -921,11 +1223,25 @@
 
     ui.pTheme.innerHTML = [
       '<div class="card">',
+      '  <div class="row"><strong style="color:#f8fafc;">明暗主题强制预览</strong><span class="badge">' + escHtml(state.themeOverride) + '</span></div>',
+      '  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">',
+      '    <button type="button" class="btn' + (state.themeOverride === "auto" ? " active" : "") + '" data-theme-mode="auto">跟随原页</button>',
+      '    <button type="button" class="btn' + (state.themeOverride === "dark" ? " active" : "") + '" data-theme-mode="dark">🌙 强制 Dark</button>',
+      '    <button type="button" class="btn' + (state.themeOverride === "light" ? " active" : "") + '" data-theme-mode="light">☀️ 强制 Light</button>',
+      '  </div>',
+      '</div>',
+      '<div class="card">',
       '  <div class="row"><strong style="color:#f8fafc;">自动识别主题 CSS 变量</strong><span class="badge">' + state.cssVars.size + ' 个</span></div>',
       '  <div style="display:flex;gap:6px;"><input type="text" id="varSearch" placeholder="过滤变量名，如 neon / bg / radius…" value="' + escHtml(filterText || "") + '"><button type="button" class="btn" id="rescanVars">重扫</button></div>',
       '  <div>' + (listHtml || '<div class="label" style="padding:8px 0;">未检测到匹配的 :root CSS 变量（仍可在「元素」页直接调任何样式）。</div>') + '</div>',
       '</div>'
     ].join("");
+
+    ui.pTheme.querySelectorAll("[data-theme-mode]").forEach(function (btn) {
+      btn.onclick = function () {
+        setThemeOverride(btn.getAttribute("data-theme-mode"));
+      };
+    });
 
     shadow.querySelector("#rescanVars").onclick = function () {
       scanCssVariables();
@@ -1081,6 +1397,11 @@
       updateButtons();
       scheduleOverlay();
     };
+    if (ui.tFreeze) {
+      ui.tFreeze.onclick = function () {
+        setFrozen(!state.frozen);
+      };
+    }
 
     shadow.querySelectorAll(".tab").forEach(function (t) {
       t.onclick = function () { switchTab(t.getAttribute("data-tab")); };
@@ -1140,51 +1461,73 @@
     });
   }
 
-  function wirePageEvents() {
-    doc.addEventListener("mousemove", function (e) {
+  function wireDocumentEvents(targetDoc) {
+    if (!targetDoc || typeof targetDoc.addEventListener !== "function") return;
+    if (wiredIframeDocs.has(targetDoc)) return;
+    wiredIframeDocs.add(targetDoc);
+
+    var freezeEvents = ["mouseleave", "mouseout", "pointerleave", "pointerout", "focusout", "blur"];
+    for (var fi = 0; fi < freezeEvents.length; fi++) {
+      targetDoc.addEventListener(freezeEvents[fi], function (e) {
+        if (!state.open || !state.frozen) return;
+        if (isHostEvent(e)) return;
+        if (e && typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+        else if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+      }, true);
+    }
+
+    targetDoc.addEventListener("mousemove", function (e) {
       if (!state.open || !state.picking || state.editingEl) return;
       if (isHostEvent(e)) {
         if (state.hoveredEl) { state.hoveredEl = null; scheduleOverlay(); }
         return;
       }
-      var target = e.target;
+      var target = resolveEventTarget(e, e.target);
       if (isSelectable(target) && target !== state.hoveredEl) {
         state.hoveredEl = target;
         scheduleOverlay();
       }
     }, true);
 
-    doc.addEventListener("click", function (e) {
+    targetDoc.addEventListener("click", function (e) {
       if (!state.open || !state.picking) return;
       if (isHostEvent(e)) return;
       if (e.altKey) return;
+      var target = resolveEventTarget(e, e.target);
       if (state.editingEl) {
-        if (e.target === state.editingEl || state.editingEl.contains(e.target)) return;
+        if (target === state.editingEl || (state.editingEl.contains && state.editingEl.contains(target))) return;
         commitInlineTextEdit(false);
       }
-      if (!isSelectable(e.target)) return;
+      if (!isSelectable(target)) return;
       e.preventDefault();
       e.stopPropagation();
-      state.selectedEl = e.target;
+      state.selectedEl = target;
       switchTab("element");
       renderAll();
     }, true);
 
-    doc.addEventListener("dblclick", function (e) {
+    targetDoc.addEventListener("dblclick", function (e) {
       if (!state.open || !state.picking) return;
       if (isHostEvent(e)) return;
       if (e.altKey) return;
-      if (!isSelectable(e.target)) return;
+      var target = resolveEventTarget(e, e.target);
+      if (!isSelectable(target)) return;
       e.preventDefault();
       e.stopPropagation();
-      state.selectedEl = e.target;
-      startInlineTextEdit(e.target);
+      state.selectedEl = target;
+      startInlineTextEdit(target);
     }, true);
 
-    doc.addEventListener("keydown", function (e) {
+    targetDoc.addEventListener("keydown", function (e) {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key).toLowerCase() === "u") {
         e.preventDefault();
         toggle();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key).toLowerCase() === "f") {
+        e.preventDefault();
+        if (!state.open) open();
+        setFrozen(!state.frozen);
         return;
       }
       if (!state.open) return;
@@ -1210,7 +1553,7 @@
         return;
       }
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && String(e.key).toLowerCase() === "z") {
-        var ae = doc.activeElement;
+        var ae = targetDoc.activeElement;
         var inField = ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable);
         if (!inField) {
           e.preventDefault();
@@ -1218,7 +1561,24 @@
         }
       }
     }, true);
+  }
 
+  function wireSameOriginIframes() {
+    if (typeof doc.querySelectorAll !== "function") return;
+    try {
+      var frames = doc.querySelectorAll("iframe");
+      for (var i = 0; i < frames.length; i++) {
+        try {
+          var fDoc = frames[i].contentDocument;
+          if (fDoc) wireDocumentEvents(fDoc);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  function wirePageEvents() {
+    wireDocumentEvents(doc);
+    wireSameOriginIframes();
     global.addEventListener("scroll", scheduleOverlay, true);
     global.addEventListener("resize", scheduleOverlay, true);
   }
@@ -1227,6 +1587,7 @@
   function open() {
     if (!hostEl) buildShadowUi();
     state.open = true;
+    wireSameOriginIframes();
     scanCssVariables();
     ui.panel.classList.remove("hidden");
     ui.pill.classList.add("hidden");
@@ -1268,6 +1629,10 @@
     resetAll: resetAll,
     undo: undo,
     destroy: destroy,
+    setFrozen: setFrozen,
+    setThemeOverride: setThemeOverride,
+    buildSelector: buildSelector,
+    suggestTailwindClass: suggestTailwindClass,
     _state: state
   };
 

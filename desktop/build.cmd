@@ -20,6 +20,8 @@ if not exist "%DESKTOP%bin\runtimes\win-x64\native" mkdir "%DESKTOP%bin\runtimes
  /r:"%FW%\WPF\WindowsBase.dll" ^
  /r:"%FW%\WPF\PresentationCore.dll" ^
  /r:"%FW%\WPF\PresentationFramework.dll" ^
+ /r:"%FW%\WPF\UIAutomationClient.dll" ^
+ /r:"%FW%\WPF\UIAutomationTypes.dll" ^
  /r:"%DESKTOP%lib\Microsoft.Web.WebView2.Core.dll" ^
  /r:"%DESKTOP%lib\Microsoft.Web.WebView2.Wpf.dll" ^
  "%DESKTOP%src\*.cs"
@@ -34,6 +36,7 @@ copy /y "%DESKTOP%lib\Microsoft.Web.WebView2.Wpf.dll" "%DESKTOP%bin\" >nul
 copy /y "%DESKTOP%lib\WebView2Loader.dll" "%DESKTOP%bin\" >nul
 copy /y "%DESKTOP%lib\WebView2Loader.dll" "%DESKTOP%bin\runtimes\win-x64\native\" >nul
 copy /y "%ROOT%\core\ai-ui-tuner.js" "%DESKTOP%bin\ai-ui-tuner.js" >nul
+copy /y "%DESKTOP%assets\native-tuner.html" "%DESKTOP%bin\native-tuner.html" >nul
 
 if not exist "%DESKTOP%bin\demo" mkdir "%DESKTOP%bin\demo"
 xcopy /y /q /e "%ROOT%\demo\*" "%DESKTOP%bin\demo\" >nul
