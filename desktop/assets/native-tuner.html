@@ -360,6 +360,19 @@
     }
     .compare-label.left { left: 10px; color: #fbbf24; }
     .compare-label.right { right: 10px; color: var(--cyan); }
+    .step-bar { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+    .step-pill { padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(148,163,184,0.22); color: var(--muted); background: rgba(11,15,23,0.65); }
+    .step-pill.active { color: #090d16; background: var(--cyan); border-color: transparent; font-weight: 700; }
+    .step-pill.done { color: #6ee7b7; border-color: rgba(16,185,129,0.5); background: rgba(16,185,129,0.12); }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 5px; }
+    .chip-btn { padding: 4px 8px; border-radius: 999px; border: 1px solid rgba(148,163,184,0.3); background: rgba(11,15,23,0.8); color: #cbd5e1; font-size: 11.5px; cursor: pointer; font-family: inherit; }
+    .chip-btn:hover { border-color: var(--cyan); color: #fff; }
+    .chip-btn.active { background: rgba(34,211,238,0.22); border-color: var(--cyan); color: #fff; }
+    .chip-btn.danger { color: #fca5a5; border-color: rgba(248,113,113,0.4); }
+    .adv-box { border-top: 1px dashed rgba(148,163,184,0.22); padding-top: 8px; margin-top: 2px; }
+    .adv-box summary { cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 600; margin-bottom: 8px; user-select: none; }
+    .seg-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: rgba(11,15,23,0.7); padding: 3px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.08); }
+    .diff-item { padding: 8px; border-radius: 7px; background: rgba(11,15,23,0.78); border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 4px; }
     .toast {
       position: fixed;
       bottom: 18px;
@@ -383,9 +396,10 @@
   <div class="app">
     <div class="topbar">
       <div class="tb-group">
-        <button type="button" class="btn active" id="modePick">🎯 点选 UIA 控件</button>
-        <button type="button" class="btn" id="modeDraw">➕ 自由框选区域</button>
-        <button type="button" class="btn" id="btnCompare" title="开启后拖动滑杆分屏对比原图与批注 (快捷键 B)">🌓 改前/改后分屏</button>
+        <span class="pill-info" id="smartHint">轻点选按钮 · 按住拖动自由画框</span>
+        <button type="button" class="btn hidden" id="modePick">只点选</button>
+        <button type="button" class="btn hidden" id="modeDraw">只画框</button>
+        <button type="button" class="btn" id="btnCompare" title="开启后拖动滑杆分屏对比原图与批注 (快捷键 B)">🌓 看改前</button>
         <div class="sep"></div>
         <button type="button" class="btn" id="zoomFit">适应</button>
         <button type="button" class="btn" id="zoom100">100%</button>
@@ -394,9 +408,14 @@
         <span class="pill-info" id="zoomLabel">100%</span>
       </div>
       <div class="tb-group">
-        <span class="pill-info" id="metaBadge">加载中…</span>
+        <div class="step-bar">
+          <span class="step-pill active" id="step1">1 点或框选</span>
+          <span class="step-pill" id="step2">2 提要求</span>
+          <span class="step-pill" id="step3">3 发给AI</span>
+        </div>
+        <span class="pill-info hidden" id="metaBadge">加载中…</span>
         <button type="button" class="btn" id="btnUndo" disabled>撤销</button>
-        <button type="button" class="btn danger" id="btnReset">重置</button>
+        <button type="button" class="btn danger" id="btnReset">清空</button>
       </div>
     </div>
 
@@ -415,9 +434,9 @@
 
       <aside class="sidebar">
         <div class="tabs">
-          <button type="button" class="tab active" data-tab="inspect">控件 / 批注</button>
-          <button type="button" class="tab" data-tab="trash">回收站 <span class="badge" id="bTrash">0</span></button>
-          <button type="button" class="tab" data-tab="export">导出 <span class="badge" id="bDiff">0</span></button>
+          <button type="button" class="tab active" data-tab="inspect">提要求</button>
+          <button type="button" class="tab" data-tab="trash">已删 <span class="badge" id="bTrash">0</span></button>
+          <button type="button" class="tab" data-tab="export">清单 <span class="badge" id="bDiff">0</span></button>
         </div>
         <div class="side-body">
           <div id="pInspect"></div>
@@ -435,10 +454,22 @@
 
       global.__AI_UI_TUNER_NATIVE_MODE__ = true;
 
+      var QUICK_DEMANDS = [
+        "字号放大",
+        "圆角更圆",
+        "背景半透明",
+        "颜色柔和点",
+        "居中对齐",
+        "间距宽一点",
+        "样式更精致"
+      ];
+
       var state = {
         open: true,
-        mode: "pick", // pick | draw
+        simpleMode: true,
+        mode: "smart", // smart | pick | draw
         activeTab: "inspect",
+        exportView: "cards",
         payload: null,
         controls: [],
         customControls: [],
@@ -600,6 +631,7 @@
         var imgRef = imageFileName || "ui-patch-annotated.png";
         var lines = [];
         lines.push("# AI UI Patch 改码单（原生桌面窗口）");
+        lines.push("> 💡 给 AI 的指令：请结合附带的编号标注截图，严格按以下修改清单修改界面源码，保持原有功能不变。");
         lines.push("> 进程: `" + (p.processName || "unknown") + "` | 窗口: `" + (p.title || "未命名") + "` | 类名: `" + (p.className || "-") + "`");
         lines.push("> 尺寸: `" + (p.widthDip || 0) + "×" + (p.heightDip || 0) + " dip` (`" + (p.widthPx || 0) + "×" + (p.heightPx || 0) + " px` @ DPI `" + (p.dpiScale || 1) + "x`) | 变更总计: " + active.length + " 项");
         if (active.length > 0) {
@@ -842,15 +874,32 @@
       }
 
       function updateHeader() {
-        dom.modePick.classList.toggle("active", state.mode === "pick");
-        dom.modeDraw.classList.toggle("active", state.mode === "draw");
+        var activeCount = getActiveEdits().length;
+        if (dom.modePick) {
+          dom.modePick.classList.toggle("active", state.mode === "pick");
+          dom.modePick.classList.toggle("hidden", !!state.simpleMode);
+        }
+        if (dom.modeDraw) {
+          dom.modeDraw.classList.toggle("active", state.mode === "draw");
+          dom.modeDraw.classList.toggle("hidden", !!state.simpleMode);
+        }
         if (dom.btnCompare) dom.btnCompare.classList.toggle("active", state.compareMode);
         dom.btnUndo.disabled = state.undoStack.length === 0;
         dom.bTrash.textContent = String(getDeletedCount());
-        dom.bDiff.textContent = String(getActiveEdits().length);
-        if (state.payload) {
-          var p = state.payload;
-          dom.metaBadge.textContent = p.processName + " · " + p.widthDip + "×" + p.heightDip + " dip · UIA " + state.controls.length;
+        dom.bDiff.textContent = String(activeCount);
+        if (dom.metaBadge) {
+          dom.metaBadge.classList.toggle("hidden", !!state.simpleMode);
+          if (state.payload) {
+            var p = state.payload;
+            dom.metaBadge.textContent = p.processName + " · " + p.widthDip + "×" + p.heightDip + " dip · UIA " + state.controls.length;
+          }
+        }
+        if (dom.step1 && dom.step2 && dom.step3) {
+          var hasSel = !!state.selectedId;
+          var hasEdit = activeCount > 0;
+          dom.step1.className = "step-pill" + (hasSel || hasEdit ? " done" : " active");
+          dom.step2.className = "step-pill" + (hasEdit ? " done" : (hasSel ? " active" : ""));
+          dom.step3.className = "step-pill" + (hasEdit ? " active" : "");
         }
         applyCompareVisual();
       }
@@ -871,7 +920,7 @@
         }
 
         // Hover box
-        if (state.mode === "pick" && state.hoveredId && state.hoveredId !== state.selectedId) {
+        if ((state.mode === "pick" || state.mode === "smart") && state.hoveredId && state.hoveredId !== state.selectedId) {
           var hc = findControl(state.hoveredId);
           if (hc) {
             var he = state.edits.get(hc.id);
@@ -1053,13 +1102,29 @@
         });
       }
 
+      function humanCtrlTitle(ctrl) {
+        if (!ctrl) return "选中区域";
+        if (ctrl.isCustom) return "圈选区域 #" + String(ctrl.automationId || ctrl.id).replace("region-", "");
+        if (ctrl.name) return "「" + ctrl.name.slice(0, 16) + (ctrl.name.length > 16 ? "…" : "") + "」";
+        return ctrl.controlType || "界面元素";
+      }
+
+      function toggleDemandPhrase(baseText, phrase) {
+        var s = String(baseText || "").trim();
+        var parts = s ? s.split(/[，,;；]/).map(function (p) { return p.trim(); }).filter(Boolean) : [];
+        var idx = parts.indexOf(phrase);
+        if (idx >= 0) parts.splice(idx, 1);
+        else parts.push(phrase);
+        return parts.join("，");
+      }
+
       function renderInspectTab() {
         var panel = dom.pInspect;
         if (!state.selectedId) {
           panel.innerHTML = [
             '<div class="card">',
-            '  <div style="font-weight:700;color:#f8fafc;">未选中原生控件</div>',
-            '  <div class="label">• <b>点选 UIA 控件</b>：鼠标悬停画面自动框出 WPF / WinForms / Qt / WinUI 控件并换算逻辑 DIP。<br>• <b>自由框选区域</b>：遇到 Flutter / Canvas / 自绘图标，切换顶部「➕ 自由框选区域」拉框标注。<br>• 选中后可直接在画面上<b>拖动移位</b>、<b>拉伸右下角</b>、改文案、标删除或写批注。</div>',
+            '  <div style="font-weight:700;color:#f8fafc;">在左边图上选一个要改的地方</div>',
+            '  <div class="label" style="line-height:1.6;">• <b>轻点一下</b>：自动选中按钮或文字<br>• <b>按住拖动</b>：自由画出想改的区域框<br>• 选好后可以直接<b>拖位置、拉右下角改大小、改字或点常用要求</b>。</div>',
             '</div>'
           ].join("");
           return;
@@ -1071,36 +1136,49 @@
           newText: null, radiusDip: "", fontSizeDip: "", paddingDip: "", opacityPct: "", fgColor: "", bgColor: "", note: ""
         };
         var textVal = e.newText !== null ? e.newText : (ctrl.name || "");
+        var curNote = e.note || "";
+        var radNum = e.radiusDip !== "" ? Number(e.radiusDip) : 8;
+        var fsNum = e.fontSizeDip !== "" ? Number(e.fontSizeDip) : 14;
+        var padNum = e.paddingDip !== "" ? Number(e.paddingDip) : 8;
+        var opNum = e.opacityPct !== "" ? Number(e.opacityPct) : 100;
+        var chipsHtml = QUICK_DEMANDS.map(function (p) {
+          var on = curNote.indexOf(p) >= 0 ? " active" : "";
+          return '<button type="button" class="chip-btn' + on + '" data-demand="' + escHtml(p) + '">' + escHtml(p) + '</button>';
+        }).join("") + '<button type="button" class="chip-btn danger" id="nChipDel">' + (e.deleted ? "恢复显示" : "删掉这一块") + '</button>';
 
         panel.innerHTML = [
           '<div class="card">',
-          '  <div class="row"><strong style="color:#f8fafc;">选中节点</strong><span class="badge">' + escHtml(ctrl.isCustom ? "自由框选" : (ctrl.controlType || "Control")) + '</span></div>',
-          '  <div class="mono label">' + escHtml(formatCtrlHeader(ctrl)) + '</div>',
-          '  <div class="label mono">原始: (' + toDip(ctrl.x) + ', ' + toDip(ctrl.y) + ') ' + toDip(ctrl.w) + '×' + toDip(ctrl.h) + ' dip</div>',
+          '  <div class="row"><strong style="color:#f8fafc;">' + escHtml(humanCtrlTitle(ctrl)) + '</strong>' + (state.simpleMode ? '' : ('<span class="badge">' + escHtml(ctrl.isCustom ? "自由框选" : (ctrl.controlType || "Control")) + '</span>')) + '</div>',
+          state.simpleMode ? '' : ('  <div class="mono label">' + escHtml(formatCtrlHeader(ctrl)) + ' · ' + toDip(ctrl.w) + '×' + toDip(ctrl.h) + ' dip</div>'),
           '  <div class="grid2">',
-          '    <button type="button" class="btn" id="nParent"' + (ctrl.parentId ? '' : ' disabled') + '>选父级 ↑</button>',
-          '    <button type="button" class="btn danger" id="nDelete">' + (e.deleted ? '恢复显示' : '🗑️ 删除/隐藏') + '</button>',
-          '    <button type="button" class="btn" id="nResetPos">复位位置/大小</button>',
-          '    <button type="button" class="btn" id="nClearOne">清空此项修改</button>',
+          '    <button type="button" class="btn" id="nParent"' + (ctrl.parentId ? '' : ' disabled') + '>⬆️ 选外层一块</button>',
+          '    <button type="button" class="btn danger" id="nDelete">' + (e.deleted ? '♻️ 恢复显示' : '🗑️ 删掉这一块') + '</button>',
+          '    <button type="button" class="btn" id="nResetPos">↩️ 还原位置大小</button>',
+          '    <button type="button" class="btn" id="nClearOne">清空这项</button>',
           '  </div>',
           '</div>',
           '<div class="card">',
-          '  <div style="font-weight:700;color:#f8fafc;">文案与自由批注</div>',
-          '  <div class="label">新文案（会在画面上叠加预览并写入改码单）</div>',
-          '  <input type="text" id="nText" value="' + escHtml(textVal) + '" placeholder="输入修改后的文字…">',
-          '  <div class="label">自由修改说明</div>',
-          '  <textarea id="nNote" rows="3" placeholder="例如：圆角收圆一点、背景改为半透明毛玻璃、整体左移 8dip…">' + escHtml(e.note || "") + '</textarea>',
+          '  <div style="font-weight:700;color:#f8fafc;">我想怎么改</div>',
+          '  <div class="label">改成什么文字（留空不改）</div>',
+          '  <input type="text" id="nText" value="' + escHtml(textVal) + '" placeholder="输入新文字…">',
+          '  <div class="label">大白话修改要求</div>',
+          '  <textarea id="nNote" rows="2" placeholder="例如：圆角更圆、按钮放大一点、对齐更整齐…">' + escHtml(curNote) + '</textarea>',
+          '  <div class="chip-row">' + chipsHtml + '</div>',
           '</div>',
           '<div class="card">',
-          '  <div style="font-weight:700;color:#f8fafc;">样式意图微调（留空表示不改）</div>',
-          '  <div class="grid2">',
-          '    <label><div class="label">圆角 (dip)</div><input type="text" id="nRad" value="' + escHtml(e.radiusDip) + '" placeholder="如 12"></label>',
-          '    <label><div class="label">字号 (dip)</div><input type="text" id="nFs" value="' + escHtml(e.fontSizeDip) + '" placeholder="如 14"></label>',
-          '    <label><div class="label">间距/内边距 (dip)</div><input type="text" id="nPad" value="' + escHtml(e.paddingDip) + '" placeholder="如 10"></label>',
-          '    <label><div class="label">透明度 (%)</div><input type="text" id="nOp" value="' + escHtml(e.opacityPct) + '" placeholder="如 85"></label>',
-          '    <label class="row"><span class="label">文字色</span><input type="color" id="nFg" value="' + (e.fgColor || "#f8fafc") + '"></label>',
-          '    <label class="row"><span class="label">背景色</span><input type="color" id="nBg" value="' + (e.bgColor || "#1e293b") + '"></label>',
-          '  </div>',
+          '  <details class="adv-box"' + (state.simpleMode ? '' : ' open') + '>',
+          '    <summary>精确样式滑块（可选）</summary>',
+          '    <div style="display:flex;flex-direction:column;gap:8px;">',
+          '      <div><div class="row"><span class="label">圆角大小</span><span class="mono" id="nvRad">' + (e.radiusDip !== "" ? (e.radiusDip + "px") : "未改") + '</span></div><input type="range" id="nRad" min="0" max="48" value="' + (isNaN(radNum) ? 8 : radNum) + '"></div>',
+          '      <div><div class="row"><span class="label">字号大小</span><span class="mono" id="nvFs">' + (e.fontSizeDip !== "" ? (e.fontSizeDip + "px") : "未改") + '</span></div><input type="range" id="nFs" min="10" max="48" value="' + (isNaN(fsNum) ? 14 : fsNum) + '"></div>',
+          '      <div><div class="row"><span class="label">内部留白</span><span class="mono" id="nvPad">' + (e.paddingDip !== "" ? (e.paddingDip + "px") : "未改") + '</span></div><input type="range" id="nPad" min="0" max="48" value="' + (isNaN(padNum) ? 8 : padNum) + '"></div>',
+          '      <div><div class="row"><span class="label">透明度</span><span class="mono" id="nvOp">' + (e.opacityPct !== "" ? (e.opacityPct + "%") : "未改") + '</span></div><input type="range" id="nOp" min="10" max="100" value="' + (isNaN(opNum) ? 100 : opNum) + '"></div>',
+          '      <div class="grid2">',
+          '        <label class="row"><span class="label">文字颜色</span><input type="color" id="nFg" value="' + (e.fgColor || "#f8fafc") + '"></label>',
+          '        <label class="row"><span class="label">背景颜色</span><input type="color" id="nBg" value="' + (e.bgColor || "#1e293b") + '"></label>',
+          '      </div>',
+          '    </div>',
+          '  </details>',
           '</div>'
         ].join("");
 
@@ -1110,14 +1188,16 @@
             renderAll();
           }
         };
-        $("nDelete").onclick = function () {
+        function toggleDel() {
           var prev = cloneEdit(state.edits.get(ctrl.id));
           var ed = ensureEdit(ctrl);
           ed.deleted = !ed.deleted;
           pushUndo(ctrl.id, prev);
           renderAll();
-          showToast(ed.deleted ? "已标记删除（可在回收站恢复）" : "已恢复显示");
-        };
+          showToast(ed.deleted ? "已标记删除（可在「已删」页恢复）" : "已恢复显示");
+        }
+        $("nDelete").onclick = toggleDel;
+        $("nChipDel").onclick = toggleDel;
         $("nResetPos").onclick = function () {
           var prev = cloneEdit(state.edits.get(ctrl.id));
           var ed = ensureEdit(ctrl);
@@ -1155,10 +1235,34 @@
         }
         bindField("nText", "newText");
         bindField("nNote", "note");
-        bindField("nRad", "radiusDip");
-        bindField("nFs", "fontSizeDip");
-        bindField("nPad", "paddingDip");
-        bindField("nOp", "opacityPct");
+        panel.querySelectorAll("[data-demand]").forEach(function (chip) {
+          chip.onclick = function () {
+            var ph = chip.getAttribute("data-demand");
+            var ed = ensureEdit(ctrl);
+            var prev = cloneEdit(ed);
+            ed.note = toggleDemandPhrase(ed.note, ph);
+            pushUndo(ctrl.id, prev);
+            renderAll();
+          };
+        });
+        function bindSlider(id, lblId, prop, unit) {
+          var sl = $(id);
+          if (!sl) return;
+          sl.oninput = function () {
+            var ed = ensureEdit(ctrl);
+            ed[prop] = sl.value;
+            if ($(lblId)) $(lblId).textContent = sl.value + unit;
+            updateHeader();
+            renderExportTab();
+          };
+          sl.onchange = function () {
+            pushUndo(ctrl.id, cloneEdit(state.edits.get(ctrl.id)));
+          };
+        }
+        bindSlider("nRad", "nvRad", "radiusDip", "px");
+        bindSlider("nFs", "nvFs", "fontSizeDip", "px");
+        bindSlider("nPad", "nvPad", "paddingDip", "px");
+        bindSlider("nOp", "nvOp", "opacityPct", "%");
         $("nFg").oninput = function (ev) { ensureEdit(ctrl).fgColor = ev.target.value; updateHeader(); renderExportTab(); };
         $("nBg").oninput = function (ev) { ensureEdit(ctrl).bgColor = ev.target.value; updateHeader(); renderExportTab(); };
       }
@@ -1192,28 +1296,75 @@
         });
       }
 
+      function renderExportCardsHtml() {
+        var active = getActiveEdits();
+        if (active.length === 0) {
+          return '<div class="label">还没有修改记录。轻点或框选画面后提个要求，这里就会自动列出来。</div>';
+        }
+        var out = [];
+        for (var i = 0; i < active.length; i++) {
+          var c = active[i].ctrl;
+          var e = active[i].edit;
+          var lines = [];
+          if (e.deleted) lines.push("删掉/隐藏这一块");
+          if (e.newText !== null && e.newText !== (c.name || "")) lines.push("文字改为「" + escHtml(e.newText) + "」");
+          if (Math.abs(e.newX - c.x) >= 1 || Math.abs(e.newY - c.y) >= 1) lines.push("移动位置");
+          if (Math.abs(e.newW - c.w) >= 1 || Math.abs(e.newH - c.h) >= 1) lines.push("调整大小");
+          if (e.note && e.note.trim()) lines.push(escHtml(e.note.trim()));
+          if (lines.length === 0) lines.push("调整了外观样式");
+          out.push(
+            '<div class="diff-item">' +
+            '<div class="row"><strong style="color:#fbbf24;">#' + (i + 1) + ' ' + escHtml(humanCtrlTitle(c)) + '</strong>' +
+            '<button type="button" class="btn danger" style="padding:2px 7px;font-size:11px;" data-del-edit="' + c.id + '">撤掉</button></div>' +
+            '<div class="label" style="color:#cbd5e1;">' + lines.join(" · ") + '</div>' +
+            '</div>'
+          );
+        }
+        return out.join("");
+      }
+
       function renderExportTab() {
         var text = exportPatch();
         var activeCount = getActiveEdits().length;
+        var view = state.exportView === "md" ? "md" : "cards";
         dom.pExport.innerHTML = [
           '<div class="card">',
-          '  <div class="row"><strong style="color:#f8fafc;">原生 UI 改码单 (Markdown)</strong><span class="badge">' + activeCount + ' 项</span></div>',
-          '  <div class="label">顶部点击「💾 存改码单」会同时导出 <b>ui-patch.md</b> 与带编号标注图 <b>ui-patch-annotated.png</b>，一起发给多模态 AI 即可精准改源码。</div>',
-          '  <textarea id="nExportText" rows="15" readonly>' + escHtml(text) + '</textarea>',
+          '  <div class="row"><strong style="color:#f8fafc;">给 AI 的修改清单</strong><span class="badge">' + activeCount + ' 项</span></div>',
+          '  <div class="seg-tabs">',
+          '    <button type="button" class="btn' + (view === "cards" ? " active" : "") + '" id="nTabCards">改动清单</button>',
+          '    <button type="button" class="btn' + (view === "md" ? " active" : "") + '" id="nTabMd">完整指令原文</button>',
+          '  </div>',
+          view === "cards"
+            ? ('  <div style="display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;">' + renderExportCardsHtml() + '</div>')
+            : ('  <textarea id="nExportText" rows="14" readonly>' + escHtml(text) + '</textarea>'),
+          '  <div class="label">点窗口顶部青色「📋 发给 AI」可按两步引导直接复制文字和标注图。</div>',
           '  <div class="grid2">',
-          '    <button type="button" class="btn primary" id="nCopyMd">复制改码单</button>',
+          '    <button type="button" class="btn primary" id="nCopyMd">复制说明文字</button>',
           '    <button type="button" class="btn" id="nDlPng">下载标注图</button>',
           '  </div>',
           '</div>'
         ].join("");
+        $("nTabCards").onclick = function () { state.exportView = "cards"; renderExportTab(); };
+        $("nTabMd").onclick = function () { state.exportView = "md"; renderExportTab(); };
+        dom.pExport.querySelectorAll("[data-del-edit]").forEach(function (btn) {
+          btn.onclick = function () {
+            var id = Number(btn.getAttribute("data-del-edit"));
+            var prev = cloneEdit(state.edits.get(id));
+            state.edits.delete(id);
+            pushUndo(id, prev);
+            renderAll();
+          };
+        });
         $("nCopyMd").onclick = function () {
           var content = exportPatch();
           if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(content).then(function () { showToast("已复制原生 UI 改码单"); });
+            navigator.clipboard.writeText(content).then(function () { showToast("已复制修改说明，去 AI 聊天框粘贴即可"); });
           } else {
             var area = $("nExportText");
-            area.select();
-            try { document.execCommand("copy"); showToast("已复制改码单"); } catch (_) {}
+            if (area) {
+              area.select();
+              try { document.execCommand("copy"); showToast("已复制修改说明"); } catch (_) {}
+            }
           }
         };
         $("nDlPng").onclick = function () {
@@ -1221,9 +1372,9 @@
           if (!url) return;
           var a = document.createElement("a");
           a.href = url;
-          a.download = "ui-patch-annotated.png";
+          a.download = "标注截图.png";
           a.click();
-          showToast("已下载标注图 ui-patch-annotated.png");
+          showToast("已下载标注图");
         };
       }
 
@@ -1289,7 +1440,7 @@
         }, { passive: false });
 
         dom.overlayLayer.addEventListener("mousemove", function (ev) {
-          if (!state.payload || state.mode !== "pick") return;
+          if (!state.payload || (state.mode !== "pick" && state.mode !== "smart")) return;
           var pt = imgCoordsFromEvent(ev);
           var hit = hitTestControl(pt.x, pt.y);
           var nextId = hit ? hit.id : 0;
@@ -1310,14 +1461,23 @@
             return;
           }
 
-          // Freehand draw mode
+          // Smart mode (click < 6px selects control; drag >= 6px draws custom box) or forced Draw mode
           ev.preventDefault();
           var start = imgCoordsFromEvent(ev);
+          var startClientX = ev.clientX;
+          var startClientY = ev.clientY;
+          var isDraggingBox = state.mode === "draw";
           var drawBox = document.createElement("div");
           drawBox.className = "ctrl-box ctrl-draw";
-          dom.overlayLayer.appendChild(drawBox);
+          if (isDraggingBox) dom.overlayLayer.appendChild(drawBox);
 
           function onMove(e) {
+            var dist = Math.hypot(e.clientX - startClientX, e.clientY - startClientY);
+            if (!isDraggingBox && dist >= 6) {
+              isDraggingBox = true;
+              dom.overlayLayer.appendChild(drawBox);
+            }
+            if (!isDraggingBox) return;
             var cur = imgCoordsFromEvent(e);
             var x = Math.min(start.x, cur.x);
             var y = Math.min(start.y, cur.y);
@@ -1332,6 +1492,14 @@
             document.removeEventListener("mousemove", onMove, true);
             document.removeEventListener("mouseup", onUp, true);
             if (drawBox.parentNode) drawBox.parentNode.removeChild(drawBox);
+            if (!isDraggingBox) {
+              var hit = hitTestControl(start.x, start.y);
+              state.selectedId = hit ? hit.id : 0;
+              if (hit) switchTab("inspect");
+              else showToast("按住拖动即可自由画出要改的区域");
+              renderAll();
+              return;
+            }
             var end = imgCoordsFromEvent(e);
             var x = Math.round(Math.min(start.x, end.x));
             var y = Math.round(Math.min(start.y, end.y));
@@ -1354,10 +1522,10 @@
             state.customControls.push(custom);
             ensureEdit(custom);
             state.selectedId = newId;
-            state.mode = "pick";
+            if (state.mode === "draw") state.mode = "smart";
             switchTab("inspect");
             renderAll();
-            showToast("已创建自由标注区域（可在右侧填说明或直接拖动）");
+            showToast("已圈好区域，在右侧写句大白话或点常用要求吧");
           }
           document.addEventListener("mousemove", onMove, true);
           document.addEventListener("mouseup", onUp, true);
@@ -1383,6 +1551,9 @@
       function init() {
         dom.modePick = $("modePick");
         dom.modeDraw = $("modeDraw");
+        dom.step1 = $("step1");
+        dom.step2 = $("step2");
+        dom.step3 = $("step3");
         dom.btnCompare = $("btnCompare");
         dom.compareBar = $("compareBar");
         dom.cmpLabelLeft = $("cmpLabelLeft");
@@ -1432,13 +1603,16 @@
       }
 
       global.__AI_UI_TUNER__ = {
-        version: "1.3.0",
+        version: "1.4.0",
         mode: "native",
         open: function () { state.open = true; },
         close: function () { state.open = false; },
         toggle: function () { return state.open; },
         isOpen: function () { return !!state.open; },
         setCompareMode: setCompareMode,
+        isComparingOriginal: function () { return !!state.compareMode; },
+        setSimpleMode: function (flag) { state.simpleMode = !!flag; renderAll(); return state.simpleMode; },
+        getChangeCount: function () { return getActiveEdits().length; },
         exportPatch: exportPatch,
         exportAnnotatedPng: exportAnnotatedPng,
         resetAll: resetAll,

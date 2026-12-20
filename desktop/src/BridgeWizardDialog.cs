@@ -30,7 +30,7 @@ namespace AiUiTuner
         public BridgeWizardDialog(Window owner, string initialProjectDir)
         {
             Owner = owner;
-            Title = "🧩 一键临时挂载 / 无残留卸载向导";
+            Title = "🧩 桌面软件调试通道助手";
             Width = 780;
             Height = 560;
             MinWidth = 660;
@@ -183,19 +183,19 @@ namespace AiUiTuner
 
             // Row 3: Action buttons
             WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-            _btnMount = MakeButton("🚀 一键临时挂载", true);
+            _btnMount = MakeButton("🚀 一键开启调试通道", true);
             _btnMount.Margin = new Thickness(0, 0, 8, 4);
             _btnMount.Click += delegate { DoMount(); };
 
-            _btnUnmount = MakeButton("🧹 一键无残留卸载", false);
+            _btnUnmount = MakeButton("🧹 一键清理干净", false);
             _btnUnmount.Margin = new Thickness(0, 0, 8, 4);
             _btnUnmount.Click += delegate { DoUnmount(); };
 
-            _btnScan = MakeButton("🔍 扫描零残留", false);
+            _btnScan = MakeButton("🔍 检查是否干净", false);
             _btnScan.Margin = new Thickness(0, 0, 8, 4);
             _btnScan.Click += delegate { DoScan(); };
 
-            Button btnGoLive = MakeButton("⚡ 去连接实时热调", false);
+            Button btnGoLive = MakeButton("⚡ 去连接调参", false);
             btnGoLive.Margin = new Thickness(0, 0, 8, 4);
             btnGoLive.Click += delegate
             {
@@ -217,7 +217,7 @@ namespace AiUiTuner
 
             _statusText = new TextBlock
             {
-                Text = "提示：挂载仅插入带标记的一行语句或围栏块，卸载时绝不覆盖你的正式改动。",
+                Text = "提示：只做临时标记挂载，调完点「一键清理干净」绝不覆盖你正式改好的代码。",
                 Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
                 VerticalAlignment = VerticalAlignment.Center,
                 FontSize = 12,

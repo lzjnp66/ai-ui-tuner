@@ -89,6 +89,24 @@
       box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
       overflow: hidden;
     }
+    .live-snap {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: fill; pointer-events: none; z-index: 0;
+    }
+    .wire-stage.has-snap .wf-node {
+      border-color: rgba(148, 163, 184, 0.14);
+      background: transparent;
+      color: transparent;
+    }
+    .wire-stage.has-snap .wf-node:hover {
+      border-color: var(--sky);
+      background: rgba(56, 189, 248, 0.16);
+      color: rgba(248, 250, 252, 0.9);
+    }
+    .wire-stage.has-snap .wf-node.selected {
+      border: 2px solid var(--cyan);
+      background: rgba(34, 211, 238, 0.14);
+    }
     .wf-node {
       position: absolute; border: 1px solid rgba(148, 163, 184, 0.25);
       background: rgba(30, 41, 59, 0.16); cursor: pointer;
@@ -172,8 +190,10 @@
     <div class="topbar">
       <div class="tb-group">
         <span class="pill" id="connBadge">连接中…</span>
-        <button type="button" class="btn" id="btnRefresh">🔄 刷新控件树</button>
-        <button type="button" class="btn active" id="btnOverlay">✨ 桌面高亮框: 开</button>
+        <button type="button" class="btn active" id="btnSnapMode">🖼️ 实景模式</button>
+        <button type="button" class="btn" id="btnSnapRefresh">📷 刷新画面</button>
+        <button type="button" class="btn" id="btnRefresh">🔄 刷新列表</button>
+        <button type="button" class="btn active" id="btnOverlay">✨ 框出位置: 开</button>
         <div class="sep"></div>
         <button type="button" class="btn" id="zoomFit">适应</button>
         <button type="button" class="btn" id="zoom100">100%</button>
@@ -182,30 +202,34 @@
         <span class="pill" id="zoomLabel">100%</span>
       </div>
       <div class="tb-group">
-        <button type="button" class="btn" id="btnCompare">👁 改前对比</button>
+        <button type="button" class="btn" id="btnCompare">👁 看改前</button>
         <button type="button" class="btn" id="btnUndo" disabled>撤销</button>
-        <button type="button" class="btn danger" id="btnReset">全部复位</button>
+        <button type="button" class="btn danger" id="btnReset">全部还原</button>
       </div>
     </div>
 
     <div class="workspace">
       <aside class="tree-pane">
-        <div class="pane-head">
-          <input type="text" id="treeSearch" placeholder="搜索控件类型 / Name / 文案…" />
+        <div class="pane-head" style="display:flex;flex-direction:column;gap:6px;">
+          <input type="text" id="treeSearch" placeholder="搜索按钮、文字或区域…" />
+          <label class="row" style="font-size:11.5px;color:var(--muted);cursor:pointer;justify-content:flex-start;">
+            <input type="checkbox" id="chkOnlyNamed" checked />
+            <span>只看有文字/有名字的元素</span>
+          </label>
         </div>
         <div class="tree-list" id="treeList"></div>
       </aside>
 
       <div class="stage-scroll" id="stageScroll">
         <div class="compare-banner hidden" id="compareBanner">👁 正在对比真机改前原貌 · 点击恢复改后</div>
-        <div class="wire-stage" id="wireStage"></div>
+        <div class="wire-stage" id="wireStage"><img id="liveSnapImg" class="live-snap hidden" alt="Live Window" /></div>
       </div>
 
       <aside class="prop-pane">
         <div class="tabs">
-          <button type="button" class="tab active" data-tab="props">属性热调</button>
-          <button type="button" class="tab" data-tab="trash">回收站 <span class="badge" id="bTrash">0</span></button>
-          <button type="button" class="tab" data-tab="export">导出 <span class="badge" id="bDiff">0</span></button>
+          <button type="button" class="tab active" data-tab="props">调外观</button>
+          <button type="button" class="tab" data-tab="trash">已藏 <span class="badge" id="bTrash">0</span></button>
+          <button type="button" class="tab" data-tab="export">清单 <span class="badge" id="bDiff">0</span></button>
         </div>
         <div class="prop-body">
           <div id="pProps"></div>
@@ -225,6 +249,10 @@
 
       var state = {
         open: true,
+        simpleMode: true,
+        snapMode: true,
+        snapLoaded: false,
+        onlyNamed: true,
         framework: "wpf",
         windowTitle: "",
         width: 640,
@@ -246,6 +274,41 @@
       var dom = {};
       var patchTimers = {};
       var hlTimer = 0;
+      var snapTimer = 0;
+
+      function scheduleSnapRefresh() {
+        if (!state.snapMode) return;
+        clearTimeout(snapTimer);
+        snapTimer = setTimeout(function () { refreshSnapshot(); }, 280);
+      }
+
+      function refreshSnapshot() {
+        if (!dom.liveSnapImg) return;
+        var nextUrl = "./snapshot.png?t=" + Date.now();
+        var probe = new Image();
+        probe.onload = function () {
+          state.snapLoaded = true;
+          dom.liveSnapImg.src = nextUrl;
+          applySnapVisual();
+        };
+        probe.onerror = function () {
+          state.snapLoaded = false;
+          applySnapVisual();
+        };
+        probe.src = nextUrl;
+      }
+
+      function applySnapVisual() {
+        var useSnap = state.snapMode && state.snapLoaded;
+        if (dom.liveSnapImg) dom.liveSnapImg.classList.toggle("hidden", !useSnap);
+        if (dom.wireStage) dom.wireStage.classList.toggle("has-snap", useSnap);
+        if (dom.btnSnapMode) {
+          dom.btnSnapMode.classList.toggle("active", state.snapMode);
+          dom.btnSnapMode.textContent = state.snapMode
+            ? (state.snapLoaded ? "🖼️ 实景模式" : "🖼️ 实景(暂无图)")
+            : "📐 线框模式";
+        }
+      }
 
       function $(id) { return document.getElementById(id); }
 
@@ -372,7 +435,7 @@
                   renderWireframe();
                   renderTrash();
                   renderExport();
-                  if (immediate) sendHighlight(id);
+                  if (immediate) { sendHighlight(id); scheduleSnapRefresh(); }
                 });
             })
             .catch(function (err) {
@@ -470,6 +533,7 @@
         }).then(function () {
           state.undoStack = [];
           showToast("已将目标窗口全部复位至原始样式");
+          scheduleSnapRefresh();
           return fetchTreeAndDiff();
         });
       }
@@ -502,16 +566,18 @@
       }
 
       function updateHeader() {
-        dom.connBadge.textContent = state.framework.toUpperCase() + " 实时连接 · " + (state.windowTitle || "未命名") + " (" + Math.round(state.width) + "×" + Math.round(state.height) + " dip)";
+        dom.connBadge.textContent = (state.simpleMode ? "已连接 · " : (state.framework.toUpperCase() + " 实时连接 · ")) + (state.windowTitle || "未命名");
         dom.btnOverlay.classList.toggle("active", state.overlayOn);
-        dom.btnOverlay.textContent = state.overlayOn ? "✨ 桌面高亮框: 开" : "✨ 桌面高亮框: 关";
+        dom.btnOverlay.textContent = state.overlayOn ? "✨ 框出位置: 开" : "✨ 框出位置: 关";
         if (dom.btnCompare) {
           dom.btnCompare.classList.toggle("active", state.comparingOriginal);
-          dom.btnCompare.textContent = state.comparingOriginal ? "👁 返回改后" : "👁 改前对比";
+          dom.btnCompare.textContent = state.comparingOriginal ? "👁 回改后" : "👁 看改前";
         }
         if (dom.compareBanner) {
           dom.compareBanner.classList.toggle("hidden", !state.comparingOriginal);
         }
+        if (dom.chkOnlyNamed) dom.chkOnlyNamed.checked = !!state.onlyNamed;
+        applySnapVisual();
         dom.btnUndo.disabled = state.undoStack.length === 0;
         var delCount = 0;
         for (var i = 0; i < state.nodes.length; i++) {
@@ -521,30 +587,45 @@
         dom.bDiff.textContent = String(state.diffs.length);
       }
 
+      function humanLiveName(n) {
+        if (!n) return "元素";
+        var txt = (n.props && n.props.text) ? String(n.props.text).trim() : "";
+        if (txt) return "「" + txt.slice(0, 14) + (txt.length > 14 ? "…" : "") + "」";
+        if (n.name) return n.name;
+        return n.type || "区域";
+      }
+
       function renderTree() {
         var q = String(state.filterText || "").trim().toLowerCase();
         var mod = modifiedMap();
+        var shellTypes = { grid: 1, contentpresenter: 1, adornerdecorator: 1, contentcontrol: 1, scrollcontentpresenter: 1, panel: 1 };
         var html = [];
         for (var i = 0; i < state.nodes.length; i++) {
           var n = state.nodes[i];
           var txt = (n.props && n.props.text) || "";
+          if (state.onlyNamed && !q && n.depth > 0) {
+            var isShell = !!shellTypes[String(n.type || "").toLowerCase()];
+            if (!n.name && !txt.trim() && isShell) continue;
+          }
           if (q) {
             var hay = (n.type + " " + n.name + " " + txt + " " + n.path).toLowerCase();
             if (hay.indexOf(q) < 0) continue;
           }
-          var indent = q ? 4 : Math.min(10, n.depth) * 12;
+          var indent = (q || state.onlyNamed) ? 4 : Math.min(10, n.depth) * 12;
           var cls = "tree-row" + (n.id === state.selectedId ? " selected" : "") + (!n.visible ? " hidden-node" : "");
           var dot = !n.visible ? '<span class="dot dot-del"></span>' : (mod[n.id] ? '<span class="dot dot-mod"></span>' : "");
           html.push(
-            '<div class="' + cls + '" data-nid="' + escHtml(n.id) + '" style="padding-left:' + (8 + indent) + 'px;">' +
+            '<div class="' + cls + '" data-nid="' + escHtml(n.id) + '" style="padding-left:' + (8 + indent) + 'px;" title="' + escHtml(n.path) + '">' +
             dot +
-            '<span class="tree-type">' + escHtml(n.type) + '</span>' +
-            (n.name ? '<span class="tree-name">#' + escHtml(n.name) + '</span>' : '') +
-            (txt ? '<span class="tree-txt">"' + escHtml(txt.slice(0, 14)) + '"</span>' : '') +
+            (state.simpleMode
+              ? ('<span>' + escHtml(humanLiveName(n)) + '</span>')
+              : ('<span class="tree-type">' + escHtml(n.type) + '</span>' +
+                 (n.name ? '<span class="tree-name">#' + escHtml(n.name) + '</span>' : '') +
+                 (txt ? '<span class="tree-txt">"' + escHtml(txt.slice(0, 14)) + '"</span>' : ''))) +
             '</div>'
           );
         }
-        dom.treeList.innerHTML = html.join("") || '<div class="label" style="padding:10px;">未匹配到控件</div>';
+        dom.treeList.innerHTML = html.join("") || '<div class="label" style="padding:10px;">未匹配到元素，可取消勾选上方筛选查看全部</div>';
         dom.treeList.querySelectorAll("[data-nid]").forEach(function (row) {
           var id = row.getAttribute("data-nid");
           row.onmouseenter = function () { sendHighlight(id); };
@@ -574,7 +655,16 @@
             '</div>'
           );
         }
-        dom.wireStage.innerHTML = out.join("");
+        if (dom.liveSnapImg) {
+          Array.prototype.slice.call(dom.wireStage.children).forEach(function (ch) {
+            if (ch !== dom.liveSnapImg) dom.wireStage.removeChild(ch);
+          });
+          var frag = document.createElement("div");
+          frag.innerHTML = out.join("");
+          while (frag.firstChild) dom.wireStage.appendChild(frag.firstChild);
+        } else {
+          dom.wireStage.innerHTML = out.join("");
+        }
         dom.wireStage.querySelectorAll("[data-wf-id]").forEach(function (box) {
           var id = box.getAttribute("data-wf-id");
           box.onmouseenter = function () { sendHighlight(id); };
@@ -641,31 +731,31 @@
         html.push('</div>');
 
         html.push('<div class="card">');
-        html.push('  <strong style="color:#f8fafc;">实时热调属性（拖滑块真机即刻生效）</strong>');
+        html.push('  <strong style="color:#f8fafc;">实时调整（拖滑块软件立刻变化）</strong>');
         if (can("text")) {
-          html.push('  <div><div class="label">文案 (text)</div><input type="text" id="lpText" value="' + escHtml(pr.text || "") + '"></div>');
+          html.push('  <div><div class="label">' + (state.simpleMode ? '文字内容' : '文案 (text)') + '</div><input type="text" id="lpText" value="' + escHtml(pr.text || "") + '"></div>');
         }
         if (can("width")) {
-          html.push('  <div class="grid2"><label><div class="label">宽 (width)</div><input type="text" id="lpW" value="' + escHtml(pr.width || "") + '"></label><label><div class="label">高 (height)</div><input type="text" id="lpH" value="' + escHtml(pr.height || "") + '"></label></div>');
+          html.push('  <div class="grid2"><label><div class="label">' + (state.simpleMode ? '宽度' : '宽 (width)') + '</div><input type="text" id="lpW" value="' + escHtml(pr.width || "") + '"></label><label><div class="label">' + (state.simpleMode ? '高度' : '高 (height)') + '</div><input type="text" id="lpH" value="' + escHtml(pr.height || "") + '"></label></div>');
         }
         if (can("cornerRadius")) {
-          html.push('  <div><div class="row"><span>圆角 (cornerRadius)</span><span class="mono" id="lvCr">' + crVal + '</span></div><input type="range" id="lrCr" min="0" max="48" value="' + crVal + '"></div>');
+          html.push('  <div><div class="row"><span>' + (state.simpleMode ? '圆角大小' : '圆角 (cornerRadius)') + '</span><span class="mono" id="lvCr">' + crVal + '</span></div><input type="range" id="lrCr" min="0" max="48" value="' + crVal + '"></div>');
         }
         if (can("padding")) {
-          html.push('  <div><div class="row"><span>内边距 (padding)</span><span class="mono" id="lvPad">' + escHtml(pr.padding || "0") + '</span></div><input type="range" id="lrPad" min="0" max="48" value="' + padFirst + '"><input type="text" id="ltPad" value="' + escHtml(pr.padding || "") + '" placeholder="统一值或 L,T,R,B" style="margin-top:4px;"></div>');
+          html.push('  <div><div class="row"><span>' + (state.simpleMode ? '内部留白' : '内边距 (padding)') + '</span><span class="mono" id="lvPad">' + escHtml(pr.padding || "0") + '</span></div><input type="range" id="lrPad" min="0" max="48" value="' + padFirst + '"><input type="text" id="ltPad" value="' + escHtml(pr.padding || "") + '" placeholder="统一值或 L,T,R,B" style="margin-top:4px;"></div>');
         }
         if (can("margin")) {
-          html.push('  <div><div class="row"><span>外边距 (margin)</span><span class="mono" id="lvMar">' + escHtml(pr.margin || "0") + '</span></div><input type="range" id="lrMar" min="0" max="48" value="' + marFirst + '"><input type="text" id="ltMar" value="' + escHtml(pr.margin || "") + '" placeholder="统一值或 L,T,R,B" style="margin-top:4px;"></div>');
+          html.push('  <div><div class="row"><span>' + (state.simpleMode ? '外部间距' : '外边距 (margin)') + '</span><span class="mono" id="lvMar">' + escHtml(pr.margin || "0") + '</span></div><input type="range" id="lrMar" min="0" max="48" value="' + marFirst + '"><input type="text" id="ltMar" value="' + escHtml(pr.margin || "") + '" placeholder="统一值或 L,T,R,B" style="margin-top:4px;"></div>');
         }
         if (can("fontSize")) {
-          html.push('  <div><div class="row"><span>字号 (fontSize)</span><span class="mono" id="lvFs">' + fsVal + '</span></div><input type="range" id="lrFs" min="8" max="48" value="' + fsVal + '"></div>');
+          html.push('  <div><div class="row"><span>' + (state.simpleMode ? '字号大小' : '字号 (fontSize)') + '</span><span class="mono" id="lvFs">' + fsVal + '</span></div><input type="range" id="lrFs" min="8" max="48" value="' + fsVal + '"></div>');
         }
         if (can("opacity")) {
-          html.push('  <div><div class="row"><span>透明度 (opacity)</span><span class="mono" id="lvOp">' + opVal + '%</span></div><input type="range" id="lrOp" min="5" max="100" value="' + opVal + '"></div>');
+          html.push('  <div><div class="row"><span>' + (state.simpleMode ? '透明度' : '透明度 (opacity)') + '</span><span class="mono" id="lvOp">' + opVal + '%</span></div><input type="range" id="lrOp" min="5" max="100" value="' + opVal + '"></div>');
         }
         if (can("offsetX")) {
-          html.push('  <div><div class="row"><span>水平位移 (offsetX)</span><span class="mono" id="lvOx">' + oxVal + '</span></div><input type="range" id="lrOx" min="-120" max="120" value="' + oxVal + '"></div>');
-          html.push('  <div><div class="row"><span>垂直位移 (offsetY)</span><span class="mono" id="lvOy">' + oyVal + '</span></div><input type="range" id="lrOy" min="-120" max="120" value="' + oyVal + '"></div>');
+          html.push('  <div><div class="row"><span>' + (state.simpleMode ? '左右位置' : '水平位移 (offsetX)') + '</span><span class="mono" id="lvOx">' + oxVal + '</span></div><input type="range" id="lrOx" min="-120" max="120" value="' + oxVal + '"></div>');
+          html.push('  <div><div class="row"><span>' + (state.simpleMode ? '上下位置' : '垂直位移 (offsetY)') + '</span><span class="mono" id="lvOy">' + oyVal + '</span></div><input type="range" id="lrOy" min="-120" max="120" value="' + oyVal + '"></div>');
         }
         if (can("background") || can("foreground")) {
           html.push('  <div class="grid2" style="padding-top:4px;">');
@@ -828,6 +918,7 @@
         var fw = (state.framework || "native").toUpperCase();
         var lines = [];
         lines.push("# AI UI Patch 改码单（实时热调 · " + fw + "）");
+        lines.push("> 💡 给 AI 的指令：请严格按以下修改清单修改界面源码，保持原有功能不变。");
         lines.push("> 窗口: `" + (state.windowTitle || "未命名") + "` | 逻辑尺寸: `" + Math.round(state.width) + "×" + Math.round(state.height) + " dip` | 变更总计: " + state.diffs.length + " 项");
         lines.push("");
         if (state.diffs.length === 0) {
@@ -950,6 +1041,10 @@
 
       function init() {
         dom.connBadge = $("connBadge");
+        dom.btnSnapMode = $("btnSnapMode");
+        dom.btnSnapRefresh = $("btnSnapRefresh");
+        dom.liveSnapImg = $("liveSnapImg");
+        dom.chkOnlyNamed = $("chkOnlyNamed");
         dom.btnRefresh = $("btnRefresh");
         dom.btnOverlay = $("btnOverlay");
         dom.btnCompare = $("btnCompare");
@@ -972,7 +1067,17 @@
         dom.pExport = $("pExport");
         dom.toast = $("toast");
 
-        dom.btnRefresh.onclick = fetchTreeAndDiff;
+        dom.btnRefresh.onclick = function () { fetchTreeAndDiff(); refreshSnapshot(); };
+        if (dom.btnSnapMode) dom.btnSnapMode.onclick = function () {
+          state.snapMode = !state.snapMode;
+          applySnapVisual();
+          if (state.snapMode && !state.snapLoaded) refreshSnapshot();
+        };
+        if (dom.btnSnapRefresh) dom.btnSnapRefresh.onclick = refreshSnapshot;
+        if (dom.chkOnlyNamed) dom.chkOnlyNamed.onchange = function (e) {
+          state.onlyNamed = !!e.target.checked;
+          renderTree();
+        };
         dom.btnOverlay.onclick = function () {
           state.overlayOn = !state.overlayOn;
           updateHeader();
@@ -1000,17 +1105,26 @@
           }
         });
 
-        fetchTreeAndDiff().then(fitZoom);
+        fetchTreeAndDiff().then(function () { fitZoom(); refreshSnapshot(); });
       }
 
       global.__AI_UI_TUNER__ = {
-        version: "1.3.0",
+        version: "1.4.0",
         mode: "live",
         open: function () { state.open = true; },
         close: function () { state.open = false; },
         toggle: function () { return state.open; },
         isOpen: function () { return !!state.open; },
         setCompareOriginal: setCompareOriginal,
+        isComparingOriginal: function () { return !!state.comparingOriginal; },
+        setSimpleMode: function (flag) {
+          state.simpleMode = !!flag;
+          state.onlyNamed = state.simpleMode;
+          renderAll();
+          return state.simpleMode;
+        },
+        getChangeCount: function () { return state.diffs.length; },
+        refreshSnapshot: refreshSnapshot,
         exportPatch: exportPatch,
         resetAll: resetAll,
         undo: undo,

@@ -3,7 +3,7 @@ import os
 import zipfile
 
 
-VERSION = "v1.3.0"
+VERSION = "v1.4.0"
 
 
 def add_dir(zf: zipfile.ZipFile, src_dir: str, arc_prefix: str) -> int:
@@ -25,6 +25,9 @@ def main() -> None:
     exe_path = os.path.join(bin_dir, "AI-UI-Tuner.exe")
     if not os.path.isfile(exe_path):
         raise FileNotFoundError(f"Missing {exe_path}; run desktop/build.cmd first.")
+    home_html = os.path.join(bin_dir, "home.html")
+    if not os.path.isfile(home_html):
+        raise FileNotFoundError(f"Missing {home_html}; ensure desktop/build.cmd copied home.html.")
     native_html = os.path.join(bin_dir, "native-tuner.html")
     if not os.path.isfile(native_html):
         raise FileNotFoundError(f"Missing {native_html}; ensure desktop/build.cmd copied native-tuner.html.")

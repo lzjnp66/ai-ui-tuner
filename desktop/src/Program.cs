@@ -139,6 +139,7 @@ namespace AiUiTuner
             string sMp = BridgeShims.BuildBootstrapScript("/*t*/", ShellPreset.MiniProgram);
             if (!sAuto.Contains("__AI_UI_TUNER_SHIM_HINT__") ||
                 !sAuto.Contains("/__ai_ui_tuner_live/") ||
+                !sAuto.Contains("/__ai_ui_tuner_home/") ||
                 !sElec.Contains("window.electronAPI") ||
                 !sTauri.Contains("window.__TAURI__") ||
                 !sExt.Contains("baseChrome.storage") ||
@@ -300,6 +301,20 @@ namespace AiUiTuner
                             Console.Error.WriteLine("SELF_TEST_FAIL: live bridge proxy mismatch: " + liveProxy);
                             return 20;
                         }
+
+                        // v1.4.0 Home virtual routes
+                        string homeHtml = wc.DownloadString(server.HomeUrl);
+                        if (!homeHtml.Contains("__AI_UI_TUNER_HOME_MODE__"))
+                        {
+                            Console.Error.WriteLine("SELF_TEST_FAIL: home.html marker missing");
+                            return 22;
+                        }
+                        string homeState = wc.DownloadString(server.BaseUrl + "/__ai_ui_tuner_home/state.json");
+                        if (!homeState.Contains("recent") || !homeState.Contains("clipboardHasImage"))
+                        {
+                            Console.Error.WriteLine("SELF_TEST_FAIL: home state.json mismatch: " + homeState);
+                            return 23;
+                        }
                     }
 
                     // Missing asset with extension must still return 404 (not SPA fallback)
@@ -341,8 +356,57 @@ namespace AiUiTuner
                 return 21;
             }
 
+            // v1.4.0 ImageFile detection & UserPrefsStore roundtrip/dedup/cap
+            string v14Err = RunV14SelfTest(udf);
+            if (v14Err != null)
+            {
+                Console.Error.WriteLine("SELF_TEST_FAIL: " + v14Err);
+                return 24;
+            }
+
             Console.WriteLine("SELF_TEST_OK windows=" + wins.Count);
             return 0;
+        }
+
+        private static string RunV14SelfTest(string udf)
+        {
+            string dir = Path.Combine(udf, "v14-selftest-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string imgPath = Path.Combine(dir, "sample.png");
+                using (Bitmap b = new Bitmap(8, 8))
+                {
+                    b.Save(imgPath, System.Drawing.Imaging.ImageFormat.Png);
+                }
+                DetectedProject imgProj = ProjectDetector.Detect(imgPath);
+                if (imgProj.Mode != ProjectMode.ImageFile) return "expected ImageFile for sample.png, got " + imgProj.Mode;
+
+                UserPrefsData prefs = new UserPrefsData();
+                prefs.ProMode = true;
+                for (int i = 1; i <= 7; i++)
+                {
+                    UserPrefsStore.RecordRecent(prefs, "folder", "proj" + i, @"C:\tmp\proj" + i);
+                }
+                UserPrefsStore.RecordRecent(prefs, "folder", "proj3-again", @"C:\tmp\proj3");
+                if (prefs.Recent.Count != 5) return "expected Recent capped at 5, got " + prefs.Recent.Count;
+                if (prefs.Recent[0].Title != "proj3-again") return "expected deduped item promoted to top";
+                UserPrefsStore.Save(prefs, dir);
+                UserPrefsData loaded = UserPrefsStore.Load(dir);
+                if (!loaded.ProMode || loaded.Recent.Count != 5 || loaded.Recent[0].Title != "proj3-again")
+                {
+                    return "UserPrefsStore roundtrip mismatch";
+                }
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return "v14 self-test exception: " + ex.Message;
+            }
+            finally
+            {
+                try { if (Directory.Exists(dir)) Directory.Delete(dir, true); } catch { }
+            }
         }
 
         private static string RunBridgeInjectorSelfTest(string udf)

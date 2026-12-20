@@ -1,5 +1,5 @@
 /*!
- * AI UI Tuner v1.3.0
+ * AI UI Tuner v1.4.0
  * Universal zero-dependency Shadow DOM UI adjustment workbench for AI-generated frontends.
  * Shortcut: Ctrl+Shift+U (toggle) | Ctrl+Shift+F (freeze hover/menu) | Ctrl+Shift+B (compare before/after) | Esc (cancel pick/edit) | Ctrl+Z (undo)
  */
@@ -15,13 +15,25 @@
   }
 
   var HOST_ID = "ai-ui-tuner-host";
-  var VERSION = "1.3.0";
+  var VERSION = "1.4.0";
+
+  var QUICK_NOTE_CHIPS = [
+    "做大一点",
+    "字再醒目点",
+    "颜色柔和点",
+    "对齐更整齐",
+    "间距宽一点",
+    "做成毛玻璃风格"
+  ];
 
   var state = {
     open: false,
     picking: true,
     frozen: false,
     comparingOriginal: false,
+    simpleMode: true,
+    tipDismissed: false,
+    quickNoteOpen: false,
     exportView: "diff",       // diff | md
     themeOverride: "auto",    // auto | dark | light
     activeTab: "element", // element | theme | trash | export
@@ -32,6 +44,7 @@
     textEdits: new Map(),     // el -> { el, selector, framework, orig, next }
     deletedNodes: new Map(),  // el -> { el, selector, framework, label, prevDisplay, prevPriority }
     styleEdits: new Map(),    // el -> { el, selector, framework, props: Map<prop, { orig, next }> }
+    noteEdits: new Map(),     // el -> { el, selector, framework, label, text }
     reorders: [],             // { el, selector, framework, fromIndex, toIndex, summary }
     cssVarEdits: new Map(),   // name -> { name, orig, next }
     cssVars: new Map(),       // name -> { name, value, type, source }
@@ -342,6 +355,48 @@
     var id = el.id ? "#" + el.id : "";
     var cls = el.classList && el.classList.length ? "." + Array.prototype.slice.call(el.classList, 0, 2).join(".") : "";
     return tag + id + cls;
+  }
+
+  function getHumanElementName(el) {
+    if (!el) return "未知区域";
+    var tag = (el.tagName || "DIV").toUpperCase();
+    var rawTxt = "";
+    try { rawTxt = String(el.textContent || "").replace(/\s+/g, " ").trim(); } catch (_) { rawTxt = ""; }
+    var snip = rawTxt ? ("「" + rawTxt.slice(0, 12) + (rawTxt.length > 12 ? "…" : "") + "」") : "";
+    if (/^H[1-6]$/.test(tag)) return "标题" + snip;
+    if (tag === "BUTTON" || (el.getAttribute && el.getAttribute("role") === "button")) return "按钮" + snip;
+    if (tag === "A") return "链接" + snip;
+    if (tag === "IMG" || tag === "SVG" || tag === "PICTURE") return "图片";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return "输入框" + snip;
+    if (tag === "P" || tag === "SPAN" || tag === "LABEL") return "文字" + snip;
+    if (tag === "NAV") return "导航栏";
+    if (tag === "HEADER") return "顶部栏";
+    if (tag === "FOOTER") return "底部栏";
+    if (tag === "ASIDE") return "侧边栏";
+    if (tag === "ARTICLE" || tag === "SECTION" || (el.classList && el.classList.contains && el.classList.contains("card"))) {
+      return "卡片" + snip;
+    }
+    return "区域" + snip;
+  }
+
+  function humanizeCssVar(name) {
+    var n = String(name || "").toLowerCase();
+    if (/bg|background|surface/.test(n)) {
+      if (/card/.test(n)) return "卡片底色";
+      if (/panel|side/.test(n)) return "面板底色";
+      return "背景颜色";
+    }
+    if (/accent|primary|brand/.test(n)) return "主强调色";
+    if (/secondary/.test(n)) return "辅助强调色";
+    if (/text|fg|foreground/.test(n)) {
+      if (/muted|sub/.test(n)) return "辅助文字色";
+      return "文字颜色";
+    }
+    if (/border|line|divider/.test(n)) return "边框颜色";
+    if (/radius|round/.test(n)) return "圆角大小";
+    if (/gap|space|pad/.test(n)) return "排列间距";
+    if (/font/.test(n)) return "字体设置";
+    return "主题项 " + name;
   }
 
   function computedStyleOf(el) {
@@ -857,6 +912,41 @@
     refreshExportTab();
   }
 
+  function setElementNote(el, noteText, recordUndo) {
+    if (!el) return;
+    if (state.comparingOriginal) setCompareOriginal(false);
+    var clean = String(noteText == null ? "" : noteText).trim();
+    var prevEntry = state.noteEdits.get(el);
+    var prevText = prevEntry ? prevEntry.text : "";
+    if (clean === prevText) return;
+    if (!clean) {
+      state.noteEdits.delete(el);
+    } else {
+      state.noteEdits.set(el, {
+        el: el,
+        selector: buildSelector(el),
+        framework: probeFramework(el),
+        label: getHumanElementName(el),
+        text: clean
+      });
+    }
+    if (recordUndo !== false) {
+      pushUndo({ type: "note", el: el, prevText: prevText });
+    }
+    scheduleOverlay();
+    refreshExportTab();
+  }
+
+  function setSimpleMode(flag) {
+    state.simpleMode = !!flag;
+    if (ui.tSimpleMode) {
+      ui.tSimpleMode.textContent = state.simpleMode ? "简洁" : "专业";
+      ui.tSimpleMode.classList.toggle("active", !state.simpleMode);
+    }
+    renderAll();
+    return state.simpleMode;
+  }
+
   function undo() {
     if (state.comparingOriginal) setCompareOriginal(false);
     if (state.editingEl) {
@@ -869,7 +959,19 @@
       restoreElement(act.el);
       return;
     }
-    if (act.type === "text") {
+    if (act.type === "note") {
+      if (act.prevText) {
+        state.noteEdits.set(act.el, {
+          el: act.el,
+          selector: buildSelector(act.el),
+          framework: probeFramework(act.el),
+          label: getHumanElementName(act.el),
+          text: act.prevText
+        });
+      } else {
+        state.noteEdits.delete(act.el);
+      }
+    } else if (act.type === "text") {
       var prev = act.prevText;
       act.el.textContent = prev;
       var te = state.textEdits.get(act.el);
@@ -931,6 +1033,8 @@
       else doc.documentElement.style.removeProperty(name);
     });
     state.cssVarEdits.clear();
+    state.noteEdits.clear();
+    state.quickNoteOpen = false;
 
     if (origThemeSnap) {
       applyThemeOverrideInternal("auto");
@@ -948,13 +1052,14 @@
   function countTotalChanges() {
     var styleCount = 0;
     state.styleEdits.forEach(function (se) { styleCount += se.props.size; });
-    return state.deletedNodes.size + state.reorders.length + state.textEdits.size + styleCount + state.cssVarEdits.size;
+    return state.deletedNodes.size + state.reorders.length + state.textEdits.size + styleCount + state.cssVarEdits.size + state.noteEdits.size;
   }
 
   function exportPatch() {
     var total = countTotalChanges();
     var lines = [];
     lines.push("# AI UI Patch 改码单");
+    lines.push("> 💡 给 AI 的指令：请严格按照以下修改清单帮我修改对应界面源码，保持原有业务逻辑不变。");
     lines.push("> 页面标题: " + (doc.title || "未命名页面") + " | 变更总计: " + total + " 项");
     lines.push("");
 
@@ -1013,6 +1118,14 @@
       });
       lines.push("}");
       lines.push("```");
+      lines.push("");
+    }
+
+    if (state.noteEdits.size > 0) {
+      lines.push("## 6. 自然语言修改意见与批注");
+      state.noteEdits.forEach(function (ne) {
+        lines.push("- " + formatAnchor(ne.selector, ne.framework) + "（" + ne.label + "）：" + ne.text);
+      });
       lines.push("");
     }
 
@@ -1077,6 +1190,19 @@
       ".diff-before{padding:3px 6px;border-radius:4px;background:rgba(239,68,68,0.14);color:#fca5a5;text-decoration:line-through;word-break:break-all;}",
       ".diff-after{padding:3px 6px;border-radius:4px;background:rgba(34,211,238,0.14);color:#67e8f9;word-break:break-all;}",
       ".color-dot{display:inline-block;width:9px;height:9px;border-radius:2px;border:1px solid rgba(255,255,255,0.35);margin-right:4px;vertical-align:middle;}",
+      ".tip-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:rgba(34,211,238,0.1);border-bottom:1px solid rgba(34,211,238,0.22);color:#bae6fd;font-size:11.5px;line-height:1.4;}",
+      ".quick-bar{position:fixed;pointer-events:auto;display:flex;flex-direction:column;gap:6px;z-index:15;}",
+      ".qb-row{display:flex;align-items:center;gap:4px;padding:4px 6px;border-radius:999px;background:rgba(15,23,42,0.95);border:1px solid rgba(34,211,238,0.55);box-shadow:0 10px 28px rgba(0,0,0,0.55);backdrop-filter:blur(12px);}",
+      ".qb-btn{padding:4px 8px;border-radius:999px;border:0;background:transparent;color:#f1f5f9;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;}",
+      ".qb-btn:hover{background:rgba(34,211,238,0.2);color:#fff;}",
+      ".qb-btn.danger{color:#fca5a5;}",
+      ".qb-note-pop{width:280px;padding:10px;border-radius:10px;background:rgba(15,23,42,0.97);border:1px solid rgba(34,211,238,0.45);box-shadow:0 14px 36px rgba(0,0,0,0.65);display:flex;flex-direction:column;gap:6px;}",
+      ".chip-row{display:flex;flex-wrap:wrap;gap:5px;}",
+      ".chip-btn{padding:3px 8px;border-radius:999px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.75);color:#cbd5e1;font-size:11px;cursor:pointer;}",
+      ".chip-btn:hover{border-color:#22d3ee;color:#fff;}",
+      ".chip-btn.active{background:rgba(34,211,238,0.22);border-color:#22d3ee;color:#fff;}",
+      ".adv-box{border-top:1px dashed rgba(148,163,184,0.2);padding-top:8px;margin-top:4px;}",
+      ".adv-box summary{cursor:pointer;color:#94a3b8;font-size:12px;font-weight:600;margin-bottom:6px;user-select:none;}",
       ".toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:7px 14px;border-radius:999px;background:#0f172a;border:1px solid #22d3ee;color:#f8fafc;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,0.45);opacity:0;pointer-events:none;transition:opacity 0.2s;z-index:20;}"
     ].join("");
     shadow.appendChild(style);
@@ -1085,24 +1211,40 @@
     wrap.innerHTML = [
       '<div class="hover-box hidden"><span class="box-tag"></span></div>',
       '<div class="select-box hidden"><span class="box-tag"></span><div class="resize-handle" title="拖拽调整宽高"></div></div>',
+      '<div class="quick-bar hidden" id="quickBar">',
+      '  <div class="qb-row">',
+      '    <button type="button" class="qb-btn" id="qbEdit">✏️ 改字</button>',
+      '    <button type="button" class="qb-btn" id="qbNote">💬 写意见</button>',
+      '    <button type="button" class="qb-btn" id="qbStyle">🎨 调外观</button>',
+      '    <button type="button" class="qb-btn danger" id="qbHide">🗑️ 藏起来</button>',
+      '    <button type="button" class="qb-btn" id="qbParent">⬆️ 选大一块</button>',
+      '  </div>',
+      '  <div class="qb-note-pop hidden" id="qbNotePop">',
+      '    <input type="text" id="qbNoteInput" placeholder="用大白话写想怎么改，如：做大点…" />',
+      '    <div class="chip-row" id="qbChips"></div>',
+      '    <div class="row"><button type="button" class="btn" id="qbNoteCancel">取消</button><button type="button" class="btn primary" id="qbNoteSave">记下意见</button></div>',
+      '  </div>',
+      '</div>',
       '<div class="compare-banner hidden" id="compareBanner">👁 正在查看改前原貌（松手或点击返回改后）</div>',
-      '<div class="pill" title="点击打开 AI UI 调参台 (Ctrl+Shift+U)"><span class="pill-dot"></span><span>UI 调参 · Ctrl+Shift+U</span></div>',
+      '<div class="pill" title="点击打开 AI UI 调参台 (Ctrl+Shift+U)"><span class="pill-dot"></span><span>点我改界面</span></div>',
       '<div class="panel hidden">',
       '  <div class="hd">',
-      '    <div class="hd-title"><span class="pill-dot"></span><span>AI UI 调参工作台</span></div>',
+      '    <div class="hd-title"><span class="pill-dot"></span><span>界面调整助手</span></div>',
       '    <div class="hd-ops">',
-      '      <button type="button" class="btn active" id="tPick">🎯 点选: 开</button>',
+      '      <button type="button" class="btn active" id="tPick">✏️ 挑东西改</button>',
+      '      <button type="button" class="btn" id="tSimpleMode" title="切换简洁或专业视图">简洁</button>',
       '      <button type="button" class="btn" id="tFreeze" title="冻结悬停/下拉弹窗 (Ctrl+Shift+F)">❄️ 冻结</button>',
-      '      <button type="button" class="btn" id="tCompare" title="单击切换或按住预览改前原貌 (Ctrl+Shift+B)">👁 对比</button>',
+      '      <button type="button" class="btn" id="tCompare" title="单击切换或按住预览改前原貌 (Ctrl+Shift+B)">👁 看改前</button>',
       '      <button type="button" class="btn" id="tUndo" disabled>撤销</button>',
       '      <button type="button" class="btn" id="tClose" title="收起 (Ctrl+Shift+U)">×</button>',
       '    </div>',
       '  </div>',
+      '  <div class="tip-bar" id="tipBar"><span>单击选要改的地方 · 双击直接改字 · 想正常点网页按钮请点上方「挑东西改」切换</span><button type="button" class="btn" id="tipClose" style="padding:1px 6px;font-size:11px;">×</button></div>',
       '  <div class="tabs">',
-      '    <button type="button" class="tab active" data-tab="element">元素</button>',
-      '    <button type="button" class="tab" data-tab="theme">主题</button>',
-      '    <button type="button" class="tab" data-tab="trash">回收站 <span class="badge" id="bTrash">0</span></button>',
-      '    <button type="button" class="tab" data-tab="export">导出 <span class="badge" id="bDiff">0</span></button>',
+      '    <button type="button" class="tab active" data-tab="element">改这块</button>',
+      '    <button type="button" class="tab" data-tab="theme">配色</button>',
+      '    <button type="button" class="tab" data-tab="trash">已藏 <span class="badge" id="bTrash">0</span></button>',
+      '    <button type="button" class="tab" data-tab="export">发AI <span class="badge" id="bDiff">0</span></button>',
       '  </div>',
       '  <div class="body">',
       '    <div id="pElement"></div>',
@@ -1124,9 +1266,16 @@
     ui.panel = shadow.querySelector(".panel");
     ui.hd = shadow.querySelector(".hd");
     ui.tPick = shadow.querySelector("#tPick");
+    ui.tSimpleMode = shadow.querySelector("#tSimpleMode");
     ui.tFreeze = shadow.querySelector("#tFreeze");
     ui.tCompare = shadow.querySelector("#tCompare");
     ui.compareBanner = shadow.querySelector("#compareBanner");
+    ui.tipBar = shadow.querySelector("#tipBar");
+    ui.tipClose = shadow.querySelector("#tipClose");
+    ui.quickBar = shadow.querySelector("#quickBar");
+    ui.qbNotePop = shadow.querySelector("#qbNotePop");
+    ui.qbNoteInput = shadow.querySelector("#qbNoteInput");
+    ui.qbChips = shadow.querySelector("#qbChips");
     ui.tUndo = shadow.querySelector("#tUndo");
     ui.tClose = shadow.querySelector("#tClose");
     ui.bTrash = shadow.querySelector("#bTrash");
@@ -1163,7 +1312,9 @@
         ui.hoverBox.style.top = hr.top + "px";
         ui.hoverBox.style.width = hr.width + "px";
         ui.hoverBox.style.height = hr.height + "px";
-        ui.hoverTag.textContent = getShortLabel(state.hoveredEl) + " (" + Math.round(hr.width) + "×" + Math.round(hr.height) + ")";
+        ui.hoverTag.textContent = state.simpleMode
+          ? getHumanElementName(state.hoveredEl)
+          : (getShortLabel(state.hoveredEl) + " (" + Math.round(hr.width) + "×" + Math.round(hr.height) + ")");
         ui.hoverBox.classList.remove("hidden");
       } catch (_) {
         ui.hoverBox.classList.add("hidden");
@@ -1172,6 +1323,7 @@
 
     if (!state.open || state.comparingOriginal || !state.selectedEl || state.deletedNodes.has(state.selectedEl)) {
       ui.selectBox.classList.add("hidden");
+      if (ui.quickBar) ui.quickBar.classList.add("hidden");
     } else {
       try {
         var sr = getViewportRect(state.selectedEl);
@@ -1179,10 +1331,25 @@
         ui.selectBox.style.top = sr.top + "px";
         ui.selectBox.style.width = sr.width + "px";
         ui.selectBox.style.height = sr.height + "px";
-        ui.selectTag.textContent = getShortLabel(state.selectedEl) + " (" + Math.round(sr.width) + "×" + Math.round(sr.height) + ")";
+        var hasNote = state.noteEdits.has(state.selectedEl) ? " 💬" : "";
+        ui.selectTag.textContent = (state.simpleMode
+          ? getHumanElementName(state.selectedEl)
+          : (getShortLabel(state.selectedEl) + " (" + Math.round(sr.width) + "×" + Math.round(sr.height) + ")")) + hasNote;
         ui.selectBox.classList.remove("hidden");
+        if (ui.quickBar) {
+          if (state.editingEl) {
+            ui.quickBar.classList.add("hidden");
+          } else {
+            var qTop = sr.top >= 48 ? (sr.top - 42) : (sr.top + sr.height + 10);
+            var qLeft = Math.max(8, Math.min((global.innerWidth || 1200) - 340, sr.left));
+            ui.quickBar.style.top = qTop + "px";
+            ui.quickBar.style.left = qLeft + "px";
+            ui.quickBar.classList.remove("hidden");
+          }
+        }
       } catch (_) {
         ui.selectBox.classList.add("hidden");
+        if (ui.quickBar) ui.quickBar.classList.add("hidden");
       }
     }
   }
@@ -1199,21 +1366,41 @@
   function updateButtons() {
     if (!ui.tPick) return;
     ui.tPick.classList.toggle("active", state.picking);
-    ui.tPick.textContent = state.picking ? "🎯 点选: 开" : "👆 正常操作";
+    ui.tPick.textContent = state.picking ? "✏️ 挑东西改" : "🖱️ 正常点网页";
+    if (ui.tSimpleMode) {
+      ui.tSimpleMode.textContent = state.simpleMode ? "简洁" : "专业";
+      ui.tSimpleMode.classList.toggle("active", !state.simpleMode);
+    }
+    if (ui.tipBar) {
+      ui.tipBar.classList.toggle("hidden", !!state.tipDismissed);
+    }
     if (ui.tFreeze) {
       ui.tFreeze.classList.toggle("active", state.frozen);
       ui.tFreeze.textContent = state.frozen ? "❄️ 已冻结" : "❄️ 冻结";
+      ui.tFreeze.classList.toggle("hidden", !!state.simpleMode);
     }
     if (ui.tCompare) {
       ui.tCompare.classList.toggle("active", state.comparingOriginal);
-      ui.tCompare.textContent = state.comparingOriginal ? "👁 改前中" : "👁 对比";
+      ui.tCompare.textContent = state.comparingOriginal ? "👁 回改后" : "👁 看改前";
     }
     if (ui.compareBanner) {
       ui.compareBanner.classList.toggle("hidden", !state.comparingOriginal);
     }
+    if (ui.qbNotePop) {
+      ui.qbNotePop.classList.toggle("hidden", !state.quickNoteOpen);
+    }
     ui.tUndo.disabled = state.undoStack.length === 0;
     ui.bTrash.textContent = String(state.deletedNodes.size);
     ui.bDiff.textContent = String(countTotalChanges());
+  }
+
+  function toggleChipPhrase(baseText, phrase) {
+    var s = String(baseText || "").trim();
+    var parts = s ? s.split(/[，,;；]/).map(function (p) { return p.trim(); }).filter(Boolean) : [];
+    var idx = parts.indexOf(phrase);
+    if (idx >= 0) parts.splice(idx, 1);
+    else parts.push(phrase);
+    return parts.join("，");
   }
 
   function renderElementTab() {
@@ -1222,8 +1409,8 @@
     if (!el || !isSelectable(el)) {
       ui.pElement.innerHTML = [
         '<div class="card">',
-        '  <div style="font-weight:600;color:#f8fafc;">未选中页面元素</div>',
-        '  <div class="label" style="line-height:1.55;">当前为点选模式（单击选元素/双击改字）；要点击页面内导航按钮请点顶部「正常操作」或按住 Alt 点击。</div>',
+        '  <div style="font-weight:700;color:#f8fafc;">点一下页面里想改的地方</div>',
+        '  <div class="label" style="line-height:1.6;">• 单击选中按钮、标题或卡片<br>• 双击直接改文字内容<br>• 选中后可以写一句大白话意见，或拖滑块调整大小和颜色<br>• 想正常点击网页按钮？点顶部「挑东西改」切换为「正常点网页」</div>',
         '</div>'
       ].join("");
       return;
@@ -1244,57 +1431,93 @@
     var blurVal = parseBlurPx(cs.backdropFilter || cs.webkitBackdropFilter);
     var fgHex = rgbToHex(cs.color) || "#e2e8f0";
     var bgHex = rgbToHex(cs.backgroundColor) || "#14181d";
+    var humanName = getHumanElementName(el);
+    var curNote = state.noteEdits.has(el) ? state.noteEdits.get(el).text : "";
+    var chipsHtml = QUICK_NOTE_CHIPS.map(function (c) {
+      var active = curNote.indexOf(c) >= 0 ? " active" : "";
+      return '<button type="button" class="chip-btn' + active + '" data-note-chip="' + escHtml(c) + '">' + escHtml(c) + '</button>';
+    }).join("");
 
     ui.pElement.innerHTML = [
       '<div class="card">',
-      '  <div class="row"><strong style="color:#f8fafc;">选中节点</strong><span class="badge">' + escHtml(getShortLabel(el)) + '</span></div>',
-      '  <div class="mono label">' + escHtml(sel) + '</div>',
-      fw ? ('  <div class="label">组件：<span class="mono" style="color:#38bdf8;">' + escHtml(fw.component + (fw.source ? " (" + fw.source + ")" : "")) + '</span></div>') : "",
-      '  <div class="label" style="line-height:1.45;">当前为点选模式（单击选元素/双击改字）；要点击页面内导航按钮请点顶部「正常操作」或按住 Alt 点击。</div>',
+      '  <div class="row"><strong style="color:#f8fafc;">' + escHtml(humanName) + '</strong>' + (state.simpleMode ? '' : ('<span class="badge">' + escHtml(getShortLabel(el)) + '</span>')) + '</div>',
       '  <div class="grid2">',
-      '    <button type="button" class="btn" id="eParent">选父级 ↑</button>',
-      '    <button type="button" class="btn" id="eChild">选子级 ↓</button>',
-      '    <button type="button" class="btn" id="eEditText">✏️ 原地改字</button>',
-      '    <button type="button" class="btn danger" id="eDelete">🗑️ 删除 / 隐藏</button>',
-      '    <button type="button" class="btn" id="eMovePrev">← 前移一位</button>',
-      '    <button type="button" class="btn" id="eMoveNext">→ 后移一位</button>',
+      '    <button type="button" class="btn" id="eEditText">✏️ 直接改文字</button>',
+      '    <button type="button" class="btn danger" id="eDelete">🗑️ 藏起来</button>',
+      '    <button type="button" class="btn" id="eParent">⬆️ 选大一块</button>',
+      '    <button type="button" class="btn" id="eChild">⬇️ 选里面小块</button>',
+      '    <button type="button" class="btn" id="eMovePrev">← 往前移</button>',
+      '    <button type="button" class="btn" id="eMoveNext">→ 往后移</button>',
       '  </div>',
       '</div>',
       '<div class="card">',
-      '  <div class="row"><strong style="color:#f8fafc;">尺寸与排版微调</strong><span class="label">或拖拽蓝框右下角</span></div>',
-      '  <div><div class="row"><span>宽度 (width)</span><span class="mono" id="vW">' + wVal + 'px</span></div><input type="range" id="rW" min="20" max="1600" value="' + wVal + '"></div>',
-      '  <div><div class="row"><span>高度 (height)</span><span class="mono" id="vH">' + hVal + 'px</span></div><input type="range" id="rH" min="16" max="1000" value="' + hVal + '"></div>',
-      '  <div><div class="row"><span>内边距 (padding)</span><span class="mono" id="vPad">' + padVal + 'px</span></div><input type="range" id="rPad" min="0" max="64" value="' + padVal + '"></div>',
-      '  <div><div class="row"><span>外边距 (margin)</span><span class="mono" id="vMar">' + marVal + 'px</span></div><input type="range" id="rMar" min="0" max="64" value="' + marVal + '"></div>',
-      '  <div><div class="row"><span>子项间距 (gap)</span><span class="mono" id="vGap">' + gapVal + 'px</span></div><input type="range" id="rGap" min="0" max="48" value="' + gapVal + '"></div>',
-      '  <div><div class="row"><span>圆角 (border-radius)</span><span class="mono" id="vRad">' + radVal + 'px</span></div><input type="range" id="rRad" min="0" max="40" value="' + radVal + '"></div>',
-      '  <div><div class="row"><span>字号 (font-size)</span><span class="mono" id="vFs">' + fsVal + 'px</span></div><input type="range" id="rFs" min="10" max="48" value="' + fsVal + '"></div>',
-      '  <div><div class="row"><span>透明度 (opacity)</span><span class="mono" id="vOp">' + opVal + '%</span></div><input type="range" id="rOp" min="10" max="100" value="' + opVal + '"></div>',
-      '  <div><div class="row"><span>毛玻璃模糊 (blur)</span><span class="mono" id="vBlur">' + blurVal + 'px</span></div><input type="range" id="rBlur" min="0" max="40" value="' + blurVal + '"></div>',
-      '  <div class="grid2" style="padding-top:4px;">',
-      '    <label class="row"><span>文字色</span><input type="color" id="cFg" value="' + fgHex + '"></label>',
-      '    <label class="row"><span>背景色</span><input type="color" id="cBg" value="' + bgHex + '"></label>',
+      '  <strong style="color:#f8fafc;">💬 写句大白话告诉 AI 怎么改</strong>',
+      '  <textarea id="eNoteInput" rows="2" placeholder="例如：按钮再大气点、颜色柔和点、和上面对齐…">' + escHtml(curNote) + '</textarea>',
+      '  <div class="chip-row">' + chipsHtml + '</div>',
+      '</div>',
+      '<div class="card">',
+      '  <div class="row"><strong style="color:#f8fafc;">调整大小和外观</strong><span class="label">或直接拖蓝框右下角</span></div>',
+      '  <div><div class="row"><span>字号大小</span><span class="mono" id="vFs">' + fsVal + 'px</span></div><input type="range" id="rFs" min="10" max="48" value="' + fsVal + '"></div>',
+      '  <div class="grid2" style="padding-top:2px;">',
+      '    <label class="row"><span>文字颜色</span><input type="color" id="cFg" value="' + fgHex + '"></label>',
+      '    <label class="row"><span>背景颜色</span><input type="color" id="cBg" value="' + bgHex + '"></label>',
       '  </div>',
+      '  <div><div class="row"><span>圆角大小</span><span class="mono" id="vRad">' + radVal + 'px</span></div><input type="range" id="rRad" min="0" max="40" value="' + radVal + '"></div>',
+      '  <div><div class="row"><span>内部留白</span><span class="mono" id="vPad">' + padVal + 'px</span></div><input type="range" id="rPad" min="0" max="64" value="' + padVal + '"></div>',
+      '  <div><div class="row"><span>宽度</span><span class="mono" id="vW">' + wVal + 'px</span></div><input type="range" id="rW" min="20" max="1600" value="' + wVal + '"></div>',
+      '  <div><div class="row"><span>高度</span><span class="mono" id="vH">' + hVal + 'px</span></div><input type="range" id="rH" min="16" max="1000" value="' + hVal + '"></div>',
+      '  <div><div class="row"><span>透明度</span><span class="mono" id="vOp">' + opVal + '%</span></div><input type="range" id="rOp" min="10" max="100" value="' + opVal + '"></div>',
+      '  <details class="adv-box"' + (state.simpleMode ? '' : ' open') + '>',
+      '    <summary>更多精细参数（专业）</summary>',
+      '    <div style="display:flex;flex-direction:column;gap:8px;">',
+      '      <div class="mono label">' + escHtml(sel) + '</div>',
+      fw ? ('      <div class="label">组件：<span class="mono" style="color:#38bdf8;">' + escHtml(fw.component + (fw.source ? " (" + fw.source + ")" : "")) + '</span></div>') : "",
+      '      <div><div class="row"><span>外部间距 (margin)</span><span class="mono" id="vMar">' + marVal + 'px</span></div><input type="range" id="rMar" min="0" max="64" value="' + marVal + '"></div>',
+      '      <div><div class="row"><span>排列间隔 (gap)</span><span class="mono" id="vGap">' + gapVal + 'px</span></div><input type="range" id="rGap" min="0" max="48" value="' + gapVal + '"></div>',
+      '      <div><div class="row"><span>模糊玻璃 (blur)</span><span class="mono" id="vBlur">' + blurVal + 'px</span></div><input type="range" id="rBlur" min="0" max="40" value="' + blurVal + '"></div>',
+      '    </div>',
+      '  </details>',
       '</div>'
     ].join("");
 
     shadow.querySelector("#eParent").onclick = function () {
       if (el.parentElement && isSelectable(el.parentElement)) {
         state.selectedEl = el.parentElement;
+        state.quickNoteOpen = false;
         renderAll();
-      } else showToast("已到最顶层可调节点");
+      } else showToast("已经是最外层了");
     };
     shadow.querySelector("#eChild").onclick = function () {
       var ch = el.firstElementChild;
       if (ch && isSelectable(ch)) {
         state.selectedEl = ch;
+        state.quickNoteOpen = false;
         renderAll();
-      } else showToast("该元素没有可选的子元素");
+      } else showToast("里面没有更小的元素了");
     };
     shadow.querySelector("#eEditText").onclick = function () { startInlineTextEdit(el); };
     shadow.querySelector("#eDelete").onclick = function () { deleteElement(el); };
     shadow.querySelector("#eMovePrev").onclick = function () { reorderElement(el, -1); };
     shadow.querySelector("#eMoveNext").onclick = function () { reorderElement(el, 1); };
+
+    var noteInp = shadow.querySelector("#eNoteInput");
+    if (noteInp) {
+      noteInp.oninput = function () {
+        setElementNote(el, noteInp.value, false);
+      };
+      noteInp.onchange = function () {
+        setElementNote(el, noteInp.value, true);
+      };
+    }
+    ui.pElement.querySelectorAll("[data-note-chip]").forEach(function (chip) {
+      chip.onclick = function () {
+        var phrase = chip.getAttribute("data-note-chip");
+        var nextText = toggleChipPhrase(noteInp ? noteInp.value : curNote, phrase);
+        if (noteInp) noteInp.value = nextText;
+        setElementNote(el, nextText, true);
+        renderElementTab();
+      };
+    });
 
     function bindRange(id, labelId, prop, fmt) {
       var input = shadow.querySelector("#" + id);
@@ -1302,7 +1525,7 @@
       if (!input) return;
       input.oninput = function () {
         var valStr = fmt(input.value);
-        lbl.textContent = valStr;
+        if (lbl) lbl.textContent = valStr;
         applyStyleProp(el, prop, valStr, false);
       };
       input.onchange = function () {
@@ -1347,22 +1570,23 @@
       } else {
         ctrl = '<input type="text" data-var-text="' + escHtml(v.name) + '" value="' + escHtml(curVal) + '" style="width:130px;">';
       }
-      return '<div class="row" style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.05);"><span class="mono" style="color:#cbd5e1;">' + escHtml(v.name) + '</span>' + ctrl + '</div>';
+      var varLabel = state.simpleMode ? humanizeCssVar(v.name) : v.name;
+      return '<div class="row" style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.05);" title="' + escHtml(v.name) + '"><span style="color:#cbd5e1;font-size:12px;">' + escHtml(varLabel) + '</span>' + ctrl + '</div>';
     }).join("");
 
     ui.pTheme.innerHTML = [
       '<div class="card">',
-      '  <div class="row"><strong style="color:#f8fafc;">明暗主题强制预览</strong><span class="badge">' + escHtml(state.themeOverride) + '</span></div>',
+      '  <div class="row"><strong style="color:#f8fafc;">明暗风格预览</strong><span class="badge">' + escHtml(state.themeOverride === "dark" ? "深色" : (state.themeOverride === "light" ? "浅色" : "原样")) + '</span></div>',
       '  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">',
       '    <button type="button" class="btn' + (state.themeOverride === "auto" ? " active" : "") + '" data-theme-mode="auto">跟随原页</button>',
-      '    <button type="button" class="btn' + (state.themeOverride === "dark" ? " active" : "") + '" data-theme-mode="dark">🌙 强制 Dark</button>',
-      '    <button type="button" class="btn' + (state.themeOverride === "light" ? " active" : "") + '" data-theme-mode="light">☀️ 强制 Light</button>',
+      '    <button type="button" class="btn' + (state.themeOverride === "dark" ? " active" : "") + '" data-theme-mode="dark">🌙 深色</button>',
+      '    <button type="button" class="btn' + (state.themeOverride === "light" ? " active" : "") + '" data-theme-mode="light">☀️ 浅色</button>',
       '  </div>',
       '</div>',
       '<div class="card">',
-      '  <div class="row"><strong style="color:#f8fafc;">自动识别主题 CSS 变量</strong><span class="badge">' + state.cssVars.size + ' 个</span></div>',
-      '  <div style="display:flex;gap:6px;"><input type="text" id="varSearch" placeholder="过滤变量名，如 neon / bg / radius…" value="' + escHtml(filterText || "") + '"><button type="button" class="btn" id="rescanVars">重扫</button></div>',
-      '  <div>' + (listHtml || '<div class="label" style="padding:8px 0;">未检测到匹配的 :root CSS 变量（仍可在「元素」页直接调任何样式）。</div>') + '</div>',
+      '  <div class="row"><strong style="color:#f8fafc;">' + (state.simpleMode ? "整体配色与圆角" : "自动识别主题 CSS 变量") + '</strong><span class="badge">' + state.cssVars.size + ' 个</span></div>',
+      '  <div style="display:flex;gap:6px;"><input type="text" id="varSearch" placeholder="搜索颜色、圆角或间距…" value="' + escHtml(filterText || "") + '"><button type="button" class="btn" id="rescanVars">重扫</button></div>',
+      '  <div>' + (listHtml || '<div class="label" style="padding:8px 0;">未找到可统一调整的主题项（仍可在「改这块」里单独调整任意元素）。</div>') + '</div>',
       '</div>'
     ].join("");
 
@@ -1482,12 +1706,20 @@
     state.cssVarEdits.forEach(function (ce) {
       cards.push(
         '<div class="diff-card">' +
-        '<div class="mono" style="color:#38bdf8;">' + escHtml(ce.name) + '</div>' +
+        '<div class="mono" style="color:#38bdf8;">' + escHtml(state.simpleMode ? humanizeCssVar(ce.name) : ce.name) + '</div>' +
         '<div class="diff-pair"><span class="diff-before">' + swatch(ce.orig) + escHtml(ce.orig) + '</span><span>→</span><span class="diff-after">' + swatch(ce.next) + escHtml(ce.next) + '</span></div>' +
         '</div>'
       );
     });
-    return cards.join("") || '<div class="label">当前尚未记录任何改动。调样式、改字或删除后这里会自动生成改前/改后对比卡片。</div>';
+    state.noteEdits.forEach(function (ne) {
+      cards.push(
+        '<div class="diff-card">' +
+        '<div class="label" style="color:#fde68a;">💬 意见 · ' + escHtml(state.simpleMode ? ne.label : ne.selector) + '</div>' +
+        '<div style="color:#f8fafc;font-size:12px;">' + escHtml(ne.text) + '</div>' +
+        '</div>'
+      );
+    });
+    return cards.join("") || '<div class="label">还没有修改记录。点画面改字、写句意见或拖滑块后，这里会自动列出来。</div>';
   }
 
   function refreshExportTab() {
@@ -1499,17 +1731,17 @@
 
     ui.pExport.innerHTML = [
       '<div class="card">',
-      '  <div class="row"><strong style="color:#f8fafc;">AI 精准改码单</strong><span class="badge">' + total + ' 项</span></div>',
+      '  <div class="row"><strong style="color:#f8fafc;">发给 AI 的修改清单</strong><span class="badge">' + total + ' 项</span></div>',
       '  <div class="seg-tabs">',
-      '    <button type="button" class="btn' + (view === "diff" ? " active" : "") + '" id="btnExpDiff">改前/改后对比</button>',
-      '    <button type="button" class="btn' + (view === "md" ? " active" : "") + '" id="btnExpMd">Markdown 原文</button>',
+      '    <button type="button" class="btn' + (view === "diff" ? " active" : "") + '" id="btnExpDiff">改动清单</button>',
+      '    <button type="button" class="btn' + (view === "md" ? " active" : "") + '" id="btnExpMd">完整指令原文</button>',
       '  </div>',
       view === "diff"
         ? ('  <div style="display:flex;flex-direction:column;gap:6px;max-height:310px;overflow-y:auto;">' + renderDiffCardsHtml() + '</div>')
         : ('  <textarea id="exportText" rows="13" readonly>' + escHtml(text) + '</textarea>'),
       '  <div class="grid2">',
-      '    <button type="button" class="btn primary" id="btnCopyPatch">复制给 AI</button>',
-      '    <button type="button" class="btn" id="btnDownloadPatch">下载 .md</button>',
+      '    <button type="button" class="btn primary" id="btnCopyPatch">一键复制给 AI</button>',
+      '    <button type="button" class="btn" id="btnDownloadPatch">存成 .md 文件</button>',
       '  </div>',
       '</div>'
     ].join("");
@@ -1581,10 +1813,69 @@
     ui.tUndo.onclick = undo;
     ui.tPick.onclick = function () {
       state.picking = !state.picking;
-      if (!state.picking) state.hoveredEl = null;
+      if (!state.picking) { state.hoveredEl = null; state.quickNoteOpen = false; }
       updateButtons();
       scheduleOverlay();
     };
+    if (ui.tSimpleMode) {
+      ui.tSimpleMode.onclick = function () { setSimpleMode(!state.simpleMode); };
+    }
+    if (ui.tipClose) {
+      ui.tipClose.onclick = function () { state.tipDismissed = true; updateButtons(); };
+    }
+    if (ui.quickBar) {
+      var qbEdit = shadow.querySelector("#qbEdit");
+      var qbNote = shadow.querySelector("#qbNote");
+      var qbStyle = shadow.querySelector("#qbStyle");
+      var qbHide = shadow.querySelector("#qbHide");
+      var qbParent = shadow.querySelector("#qbParent");
+      var qbSave = shadow.querySelector("#qbNoteSave");
+      var qbCancel = shadow.querySelector("#qbNoteCancel");
+      if (qbEdit) qbEdit.onclick = function () { if (state.selectedEl) startInlineTextEdit(state.selectedEl); };
+      if (qbStyle) qbStyle.onclick = function () { switchTab("element"); open(); };
+      if (qbHide) qbHide.onclick = function () { if (state.selectedEl) deleteElement(state.selectedEl); };
+      if (qbParent) qbParent.onclick = function () {
+        var el = state.selectedEl;
+        if (el && el.parentElement && isSelectable(el.parentElement)) {
+          state.selectedEl = el.parentElement;
+          state.quickNoteOpen = false;
+          renderAll();
+        }
+      };
+      if (qbNote) qbNote.onclick = function () {
+        var el = state.selectedEl;
+        if (!el) return;
+        state.quickNoteOpen = !state.quickNoteOpen;
+        if (state.quickNoteOpen && ui.qbNoteInput) {
+          var existing = state.noteEdits.get(el);
+          ui.qbNoteInput.value = existing ? existing.text : "";
+          if (ui.qbChips) {
+            ui.qbChips.innerHTML = QUICK_NOTE_CHIPS.map(function (c) {
+              var on = ui.qbNoteInput.value.indexOf(c) >= 0 ? " active" : "";
+              return '<button type="button" class="chip-btn' + on + '" data-qb-chip="' + escHtml(c) + '">' + escHtml(c) + '</button>';
+            }).join("");
+            ui.qbChips.querySelectorAll("[data-qb-chip]").forEach(function (btn) {
+              btn.onclick = function () {
+                var ph = btn.getAttribute("data-qb-chip");
+                ui.qbNoteInput.value = toggleChipPhrase(ui.qbNoteInput.value, ph);
+                btn.classList.toggle("active", ui.qbNoteInput.value.indexOf(ph) >= 0);
+              };
+            });
+          }
+          try { ui.qbNoteInput.focus(); } catch (_) {}
+        }
+        updateButtons();
+      };
+      if (qbCancel) qbCancel.onclick = function () { state.quickNoteOpen = false; updateButtons(); };
+      if (qbSave) qbSave.onclick = function () {
+        if (state.selectedEl && ui.qbNoteInput) {
+          setElementNote(state.selectedEl, ui.qbNoteInput.value, true);
+          showToast("已记下修改意见");
+        }
+        state.quickNoteOpen = false;
+        renderAll();
+      };
+    }
     if (ui.tFreeze) {
       ui.tFreeze.onclick = function () {
         setFrozen(!state.frozen);
@@ -1859,6 +2150,11 @@
     setCompareOriginal: setCompareOriginal,
     isComparingOriginal: function () { return !!state.comparingOriginal; },
     setThemeOverride: setThemeOverride,
+    setSimpleMode: setSimpleMode,
+    isSimpleMode: function () { return !!state.simpleMode; },
+    setElementNote: setElementNote,
+    getHumanElementName: getHumanElementName,
+    getChangeCount: countTotalChanges,
     buildSelector: buildSelector,
     suggestTailwindClass: suggestTailwindClass,
     _state: state

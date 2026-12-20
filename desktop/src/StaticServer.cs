@@ -15,6 +15,7 @@ namespace AiUiTuner
         Unknown,
         StaticDir,
         HtmlFile,
+        ImageFile,
         DevServer,
         PythonApp
     }
@@ -56,6 +57,13 @@ namespace AiUiTuner
                     res.RootDir = Path.GetDirectoryName(full);
                     res.EntryPath = "/" + Uri.EscapeDataString(Path.GetFileName(full));
                     res.FrameworkHint = "html";
+                }
+                else if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".webp")
+                {
+                    res.Mode = ProjectMode.ImageFile;
+                    res.RootDir = Path.GetDirectoryName(full);
+                    res.EntryPath = full;
+                    res.FrameworkHint = "image";
                 }
                 else if (ext == ".py")
                 {
@@ -295,6 +303,9 @@ namespace AiUiTuner
         public string ApiProxyTarget { get; set; }
         public string LiveBridgeTarget { get; set; }
         public Action<int, int, int, int, bool> OnLiveHighlight { get; set; }
+        public Func<string> OnHomeState { get; set; }
+        public Func<string, string> OnHomeAction { get; set; }
+        public Func<byte[]> OnLiveSnapshot { get; set; }
 
         public StaticServer(string rootDir)
         {
@@ -324,6 +335,11 @@ namespace AiUiTuner
         public string BaseUrl
         {
             get { return "http://127.0.0.1:" + Port; }
+        }
+
+        public string HomeUrl
+        {
+            get { return BaseUrl + "/__ai_ui_tuner_home/index.html"; }
         }
 
         public string NativeTunerUrl
@@ -493,6 +509,73 @@ namespace AiUiTuner
                         }
                     }
 
+                    // 0) Virtual routes for Zero-Jargon Home Guide
+                    if (rawPath.Equals("/__ai_ui_tuner_home/index.html", StringComparison.OrdinalIgnoreCase) ||
+                        rawPath.Equals("/__ai_ui_tuner_home/", StringComparison.OrdinalIgnoreCase) ||
+                        rawPath.Equals("/__ai_ui_tuner_home", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (method != "GET" && method != "HEAD")
+                        {
+                            WriteError(stream, 405, "Method Not Allowed");
+                            return;
+                        }
+                        string homeHtmlPath = ResolveAssetHtmlPath("home.html");
+                        if (string.IsNullOrEmpty(homeHtmlPath) || !File.Exists(homeHtmlPath))
+                        {
+                            WriteError(stream, 404, "home.html Not Found");
+                            return;
+                        }
+                        byte[] homeBytes = File.ReadAllBytes(homeHtmlPath);
+                        WriteBytes(stream, 200, "OK", "text/html; charset=utf-8", homeBytes, method == "GET");
+                        return;
+                    }
+                    if (rawPath.Equals("/__ai_ui_tuner_home/state.json", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (method != "GET" && method != "HEAD")
+                        {
+                            WriteError(stream, 405, "Method Not Allowed");
+                            return;
+                        }
+                        string stateJson = null;
+                        Func<string> stateCb = OnHomeState;
+                        if (stateCb != null)
+                        {
+                            try { stateJson = stateCb(); } catch { stateJson = null; }
+                        }
+                        if (string.IsNullOrEmpty(stateJson))
+                        {
+                            stateJson = "{\"recent\":[],\"proMode\":false,\"clipboardHasImage\":false,\"mountedCount\":0,\"version\":\"1.4.0\"}";
+                        }
+                        WriteBytes(stream, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(stateJson), method == "GET");
+                        return;
+                    }
+                    if (rawPath.Equals("/__ai_ui_tuner_home/action", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (method != "POST")
+                        {
+                            WriteError(stream, 405, "Method Not Allowed");
+                            return;
+                        }
+                        string bodyText = Encoding.UTF8.GetString(reqBody ?? new byte[0]);
+                        string actionResp = "{\"ok\":true}";
+                        Func<string, string> actCb = OnHomeAction;
+                        if (actCb != null)
+                        {
+                            try
+                            {
+                                string r = actCb(bodyText);
+                                if (!string.IsNullOrEmpty(r)) actionResp = r;
+                            }
+                            catch (Exception ex)
+                            {
+                                JavaScriptSerializer serErr = new JavaScriptSerializer();
+                                actionResp = "{\"ok\":false,\"error\":" + serErr.Serialize(ex.Message) + "}";
+                            }
+                        }
+                        WriteBytes(stream, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes(actionResp), true);
+                        return;
+                    }
+
                     // 1) Virtual routes for Native Window Visual Tuner
                     if (rawPath.Equals("/__ai_ui_tuner_native/capture.json", StringComparison.OrdinalIgnoreCase))
                     {
@@ -543,6 +626,27 @@ namespace AiUiTuner
                         }
                         byte[] htmlBytes = File.ReadAllBytes(liveHtmlPath);
                         WriteBytes(stream, 200, "OK", "text/html; charset=utf-8", htmlBytes, method == "GET");
+                        return;
+                    }
+                    if (rawPath.Equals("/__ai_ui_tuner_live/snapshot.png", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (method != "GET" && method != "HEAD")
+                        {
+                            WriteError(stream, 405, "Method Not Allowed");
+                            return;
+                        }
+                        byte[] snapBytes = null;
+                        Func<byte[]> snapCb = OnLiveSnapshot;
+                        if (snapCb != null)
+                        {
+                            try { snapBytes = snapCb(); } catch { snapBytes = null; }
+                        }
+                        if (snapBytes == null || snapBytes.Length == 0)
+                        {
+                            WriteError(stream, 404, "Snapshot Not Available");
+                            return;
+                        }
+                        WriteBytes(stream, 200, "OK", "image/png", snapBytes, method == "GET");
                         return;
                     }
                     if (rawPath.Equals("/__ai_ui_tuner_live/highlight-overlay", StringComparison.OrdinalIgnoreCase))

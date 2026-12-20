@@ -22,6 +22,7 @@ namespace AiUiTuner
         public string WindowTitle;
         public double Width;
         public double Height;
+        public int Pid;
 
         public string DisplayLine
         {
@@ -29,8 +30,8 @@ namespace AiUiTuner
             {
                 string fw = (Framework ?? "native").ToUpperInvariant();
                 string title = string.IsNullOrWhiteSpace(WindowTitle) ? "(无标题)" : WindowTitle;
-                return string.Format("[{0}] {1} — {2}  ({3}×{4} dip)  ·  :{5}",
-                    fw, AppName ?? "app", title, Math.Round(Width), Math.Round(Height), Port);
+                return string.Format("{0} — {1}  [{2}]  ·  端口 {3}",
+                    AppName ?? "app", title, fw, Port);
             }
         }
     }
@@ -46,11 +47,16 @@ namespace AiUiTuner
         private readonly Button _tabWinUi3;
         private readonly Button _tabQt;
         private readonly Button _tabTk;
+        private readonly Button _btnCleanupMounted;
+        private readonly StackPanel _manualCodePanel;
+        private readonly Button _btnToggleManual;
         private readonly string _initialProjectDir;
         private bool _scanning;
 
         public string SelectedBridgeUrl { get; private set; }
         public string SelectedSummary { get; private set; }
+        public int SelectedPid { get; private set; }
+        public string SelectedWindowTitle { get; private set; }
 
         public LiveBridgeDialog(Window owner) : this(owner, null)
         {
@@ -60,11 +66,11 @@ namespace AiUiTuner
         {
             Owner = owner;
             _initialProjectDir = initialProjectDir;
-            Title = "⚡ 连接原生桌面实时热调 Bridge（WPF / WinForms / WinUI 3 / PyQt / PySide / Tkinter）";
-            Width = 820;
-            Height = 560;
+            Title = "⚡ 真机滑块热调（支持桌面软件实时调样式）";
+            Width = 780;
+            Height = 520;
             MinWidth = 640;
-            MinHeight = 460;
+            MinHeight = 420;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = new SolidColorBrush(Color.FromRgb(15, 23, 42));
             Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240));
@@ -101,17 +107,21 @@ namespace AiUiTuner
             Grid.SetColumn(_urlBox, 1);
             topRow.Children.Add(_urlBox);
 
-            Button btnConnectUrl = MakeButton("连接此地址", true);
-            btnConnectUrl.Margin = new Thickness(8, 0, 0, 0);
-            btnConnectUrl.Click += delegate { ConnectByUrl(_urlBox.Text); };
-            Grid.SetColumn(btnConnectUrl, 2);
-            topRow.Children.Add(btnConnectUrl);
-
-            Button btnConnectSel = MakeButton("连接选中项", false);
-            btnConnectSel.Margin = new Thickness(6, 0, 0, 0);
-            btnConnectSel.Click += delegate { ConnectSelected(); };
-            Grid.SetColumn(btnConnectSel, 3);
+            Button btnConnectSel = MakeButton("🚀 连接并开始调参", true);
+            btnConnectSel.Margin = new Thickness(8, 0, 0, 0);
+            btnConnectSel.Click += delegate
+            {
+                if (_listBox.SelectedItem != null) ConnectSelected();
+                else ConnectByUrl(_urlBox.Text);
+            };
+            Grid.SetColumn(btnConnectSel, 2);
             topRow.Children.Add(btnConnectSel);
+
+            Button btnConnectUrl = MakeButton("按地址连接", false);
+            btnConnectUrl.Margin = new Thickness(6, 0, 0, 0);
+            btnConnectUrl.Click += delegate { ConnectByUrl(_urlBox.Text); };
+            Grid.SetColumn(btnConnectUrl, 3);
+            topRow.Children.Add(btnConnectUrl);
 
             Grid.SetRow(topRow, 0);
             root.Children.Add(topRow);
@@ -136,17 +146,69 @@ namespace AiUiTuner
             Grid.SetRow(_listBox, 1);
             root.Children.Add(_listBox);
 
-            // One-click integration guide
+            // Simplified guided setup card + collapsible manual developer code
             Border guideCard = new Border
             {
                 Background = new SolidColorBrush(Color.FromRgb(21, 30, 46)),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(40, 52, 72)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14),
                 Margin = new Thickness(0, 0, 0, 10)
             };
             StackPanel guideStack = new StackPanel();
+            guideStack.Children.Add(new TextBlock
+            {
+                Text = "还没看到你的软件？只需 3 步开启临时调试通道（调完可一键清理干净）",
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+            guideStack.Children.Add(new TextBlock
+            {
+                Text = "① 点下方按钮选择你的桌面软件文件夹 → ② 点一下自动开启临时调试 → ③ 重新运行你的软件后再点上方「重新扫描」。",
+                FontSize = 12,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+
+            WrapPanel wizardRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            Button btnWizard = MakeButton("🧩 一键开启软件调试通道", true);
+            btnWizard.Margin = new Thickness(0, 0, 8, 4);
+            btnWizard.Click += delegate
+            {
+                BridgeWizardDialog wiz = new BridgeWizardDialog(this, _initialProjectDir);
+                wiz.ShowDialog();
+                UpdateCleanupButton();
+                ScanPortsAsync();
+            };
+            wizardRow.Children.Add(btnWizard);
+
+            _btnCleanupMounted = MakeButton("🧹 清理临时调试通道", false);
+            _btnCleanupMounted.Margin = new Thickness(0, 0, 8, 4);
+            _btnCleanupMounted.Click += delegate
+            {
+                BridgeWizardDialog wiz = new BridgeWizardDialog(this, _initialProjectDir);
+                wiz.ShowDialog();
+                UpdateCleanupButton();
+                ScanPortsAsync();
+            };
+            wizardRow.Children.Add(_btnCleanupMounted);
+
+            _btnToggleManual = MakeButton("▸ 开发者手动接入代码（可选）", false);
+            _btnToggleManual.Margin = new Thickness(0, 0, 0, 4);
+            _btnToggleManual.Click += delegate
+            {
+                bool show = _manualCodePanel.Visibility != Visibility.Visible;
+                _manualCodePanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                _btnToggleManual.Content = show ? "▾ 收起手动接入代码" : "▸ 开发者手动接入代码（可选）";
+            };
+            wizardRow.Children.Add(_btnToggleManual);
+            guideStack.Children.Add(wizardRow);
+
+            _manualCodePanel = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
             Grid guideHead = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             guideHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             guideHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -176,15 +238,7 @@ namespace AiUiTuner
             guideHead.Children.Add(tabRow);
 
             StackPanel gOps = new StackPanel { Orientation = Orientation.Horizontal };
-            Button btnWizard = MakeButton("🧩 一键挂载 / 卸载向导", true);
-            btnWizard.Click += delegate
-            {
-                BridgeWizardDialog wiz = new BridgeWizardDialog(this, _initialProjectDir);
-                wiz.ShowDialog();
-                ScanPortsAsync();
-            };
             Button btnCopySnippet = MakeButton("📋 复制代码", false);
-            btnCopySnippet.Margin = new Thickness(6, 0, 0, 0);
             btnCopySnippet.Click += delegate
             {
                 Clipboard.SetText(_snippetBox.Text);
@@ -193,13 +247,12 @@ namespace AiUiTuner
             Button btnOpenBridges = MakeButton("📂 bridges", false);
             btnOpenBridges.Margin = new Thickness(6, 0, 0, 0);
             btnOpenBridges.Click += delegate { OpenBridgesFolder(); };
-            gOps.Children.Add(btnWizard);
             gOps.Children.Add(btnCopySnippet);
             gOps.Children.Add(btnOpenBridges);
             Grid.SetColumn(gOps, 1);
             guideHead.Children.Add(gOps);
 
-            guideStack.Children.Add(guideHead);
+            _manualCodePanel.Children.Add(guideHead);
 
             _snippetBox = new TextBox
             {
@@ -216,7 +269,8 @@ namespace AiUiTuner
                 Foreground = new SolidColorBrush(Color.FromRgb(186, 230, 253)),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85))
             };
-            guideStack.Children.Add(_snippetBox);
+            _manualCodePanel.Children.Add(_snippetBox);
+            guideStack.Children.Add(_manualCodePanel);
             guideCard.Child = guideStack;
 
             Grid.SetRow(guideCard, 2);
@@ -229,7 +283,7 @@ namespace AiUiTuner
 
             _statusText = new TextBlock
             {
-                Text = "正在扫描本地实时热调端口 45821–45830…",
+                Text = "正在自动寻找可实时调节的桌面软件…",
                 Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
                 VerticalAlignment = VerticalAlignment.Center,
                 FontSize = 12
@@ -247,7 +301,23 @@ namespace AiUiTuner
 
             Content = root;
             SelectGuide("wpf");
+            UpdateCleanupButton();
             Loaded += delegate { ScanPortsAsync(); };
+        }
+
+        private void UpdateCleanupButton()
+        {
+            if (_btnCleanupMounted == null) return;
+            int count = BridgeInjector.LoadMountedProjects().Count;
+            if (count > 0)
+            {
+                _btnCleanupMounted.Visibility = Visibility.Visible;
+                _btnCleanupMounted.Content = string.Format("🧹 清理已开启的临时通道 ({0})", count);
+            }
+            else
+            {
+                _btnCleanupMounted.Visibility = Visibility.Collapsed;
+            }
         }
 
         private void SelectGuide(string kind)
@@ -374,7 +444,7 @@ namespace AiUiTuner
                 }
                 else
                 {
-                    _statusText.Text = "暂未发现监听 45821–45830 的原生窗口；请按下方代码临时接入一行 Bridge 后点「重新扫描」。";
+                    _statusText.Text = "暂未发现运行中的可热调软件；点击上方「🧩 一键开启软件调试通道」即可快速配置。";
                 }
             }
             finally
@@ -389,11 +459,13 @@ namespace AiUiTuner
             LiveBridgeInfo info = item != null ? item.Tag as LiveBridgeInfo : null;
             if (info == null)
             {
-                _statusText.Text = "请先选中一个在线目标，或直接输入地址点「连接此地址」";
+                _statusText.Text = "请先选中一个在线软件，或直接输入地址连接";
                 return;
             }
             SelectedBridgeUrl = info.Url;
             SelectedSummary = info.DisplayLine;
+            SelectedPid = info.Pid;
+            SelectedWindowTitle = info.WindowTitle;
             DialogResult = true;
         }
 
@@ -410,11 +482,13 @@ namespace AiUiTuner
             LiveBridgeInfo info = await Task.Run(delegate { return ProbeUrl(url, 1200); });
             if (info == null)
             {
-                _statusText.Text = "无法连接到 " + url + "/__tuner/info（请确认目标软件已运行且已调用 Attach）";
+                _statusText.Text = "还没连上 " + url + "，请确认目标软件正在运行且已开启调试通道。";
                 return;
             }
             SelectedBridgeUrl = info.Url;
             SelectedSummary = info.DisplayLine;
+            SelectedPid = info.Pid;
+            SelectedWindowTitle = info.WindowTitle;
             DialogResult = true;
         }
 
@@ -449,6 +523,7 @@ namespace AiUiTuner
                     info.WindowTitle = obj.ContainsKey("windowTitle") ? Convert.ToString(obj["windowTitle"]) : "";
                     info.Width = obj.ContainsKey("width") ? Convert.ToDouble(obj["width"]) : 0;
                     info.Height = obj.ContainsKey("height") ? Convert.ToDouble(obj["height"]) : 0;
+                    info.Pid = obj.ContainsKey("pid") ? Convert.ToInt32(obj["pid"]) : 0;
                     return info;
                 }
             }

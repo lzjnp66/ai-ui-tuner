@@ -11,13 +11,14 @@ description: >
 ## 1. 接入方式（按项目类型选择最轻的一条）
 
 ### 方式 A：独立桌面软件 `AI-UI-Tuner.exe`（推荐，零改码，支持 Web + Python + 原生窗口）
+- **傻瓜式引导与简洁/专业双态（v1.4.0）**：双击无参启动 `AI-UI-Tuner.exe` 直接进入零术语引导首页（点屏幕软件、`Ctrl+V`/`Ctrl+Shift+V` 秒粘截图、拖入 `.png/.jpg` 图片或项目文件夹智能分流、最近调整记录）；顶部常驻 6 个白话按钮（`首页 / 换个界面 / 撤销 / 看改前 / 发给 AI / 专业工具`），专业功能完整收纳在 `🔧 专业工具` 抽屉。网页台提供元素旁就近 5 按钮浮动条与自然语言意见胶囊（导出 `## 6. 自然语言修改意见与批注`）；截图台默认 `smart` 单模式（轻点选元素 / 拖动自由画框）+ 8 个常用需求胶囊 + 可选滑块；实时热调自动叠加真机窗口实景底图（`./snapshot.png`，无图自动降级线框）并在退出时弹出未清理临时通道提醒。
 - **Web / Python 前端项目**：直接将项目文件夹、`.html` 或 `.py`（Streamlit/Gradio/Flask/FastAPI）拖入 `AI-UI-Tuner.exe`：
   - 自动识别 `npm` / `pnpm` / `yarn` / `bun` 及 SPA History 路由回退；
   - 顶部「⚙️ 启动/代理」支持自定义启动命令与 `/api` 本地反向代理；
   - 顶部「壳」下拉框支持一键切换 `自动 Web` / `Electron 垫片` / `Tauri 垫片` / `Chrome 扩展` / `小程序 H5` 模拟环境。
 - **Windows 原生桌面软件（WPF 灵动岛、WinForms、WinUI 3、PyQt、PySide、Tkinter、Flutter 等）**：
   - **零侵入模式**：点击顶部「🪟 抓桌面窗口」，从列表选中目标窗口（自动包含无任务栏的置顶透明悬浮窗）或点击屏幕准星拾取，也可粘贴剪贴板截图；导出 `ui-patch.md` + `ui-patch-annotated.png`。
-  - **实时滑块热调模式（v1.3.0）**：支持 **WPF**（`bridges\wpf\AiUiTunerWpfBridge.cs`）、**WinForms**（`bridges\winforms\AiUiTunerWinFormsBridge.cs`）、**WinUI 3**（`bridges\winui3\AiUiTunerWinUi3Bridge.cs`）与 **PyQt/PySide/Tkinter**（`bridges\python\ai_ui_tuner_bridge.py`）零依赖单文件 Bridge。**推荐优先点击顶部「🧩 挂载向导」**一键自动识别框架/入口窗口并临时注入（兼容纯代码 WPF 与旧式非 SDK `.csproj`），然后点击「⚡ 实时热调」自动连接 `45821–45830`，拖滑块即刻改真机属性并支持桌面透明高亮框、撤销与全量复位；调完在同一向导点击 **「🧹 一键无残留卸载」**（只删 `[AI-UI-TUNER-TEMP]` 标记行 / Python 围栏块与本工具 Bridge 文件，绝不覆盖调参期间写回的正式改动，并支持 0 残留校验）。
+  - **实时滑块热调模式（v1.4.0）**：支持 **WPF**（`bridges\wpf\AiUiTunerWpfBridge.cs`）、**WinForms**（`bridges\winforms\AiUiTunerWinFormsBridge.cs`）、**WinUI 3**（`bridges\winui3\AiUiTunerWinUi3Bridge.cs`）与 **PyQt/PySide/Tkinter**（`bridges\python\ai_ui_tuner_bridge.py`）零依赖单文件 Bridge。**推荐优先点击顶部「🧩 挂载向导」**一键自动识别框架/入口窗口并临时注入（兼容纯代码 WPF 与旧式非 SDK `.csproj`），然后点击「⚡ 实时热调」自动连接 `45821–45830`，拖滑块即刻改真机属性并支持桌面透明高亮框、撤销与全量复位；调完在同一向导点击 **「🧹 一键无残留卸载」**（只删 `[AI-UI-TUNER-TEMP]` 标记行 / Python 围栏块与本工具 Bridge 文件，绝不覆盖调参期间写回的正式改动，并支持 0 残留校验）。
 - **三端「改前/改后对比」（v1.3.0）**：
   - **Web DOM 内核**：顶部 `👁 对比`（单击切换 / 按住偷看 / `Ctrl+Shift+B`）及导出页「改前/改后对比卡片 | Markdown 原文」双视图；
   - **原生批注画布**：顶部 `🌓 改前/改后分屏`（快捷键 `B`），可拖动青色滑杆左右对比原图与标注；

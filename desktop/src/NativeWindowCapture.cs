@@ -43,6 +43,16 @@ namespace AiUiTuner
                     titlePart, ProcessName, ClassName, WidthDip, HeightDip, WidthPx, HeightPx, flags);
             }
         }
+
+        public string SimpleDisplayLine
+        {
+            get
+            {
+                string titlePart = string.IsNullOrWhiteSpace(Title) ? "(无标题)" : Title;
+                string badge = (IsLayered || IsTopMost) ? "  [悬浮窗]" : "";
+                return string.Format("{0}  ·  {1}{2}", titlePart, ProcessName, badge);
+            }
+        }
     }
 
     internal sealed class UiControlNode
@@ -383,6 +393,135 @@ namespace AiUiTuner
                     hostWindow.Activate();
                 }
             }
+        }
+
+        public static byte[] CaptureWindowPngByPidOrTitle(int pid, string windowTitle, IntPtr excludeHwnd)
+        {
+            try
+            {
+                List<WindowSummary> wins = EnumCapturableWindows(excludeHwnd);
+                if (wins == null || wins.Count == 0) return null;
+
+                string titleClean = (windowTitle ?? "").Trim();
+                WindowSummary chosen = null;
+
+                if (pid > 0)
+                {
+                    List<WindowSummary> samePid = new List<WindowSummary>();
+                    for (int i = 0; i < wins.Count; i++)
+                    {
+                        if (wins[i].ProcessId == pid) samePid.Add(wins[i]);
+                    }
+                    if (samePid.Count == 1)
+                    {
+                        chosen = samePid[0];
+                    }
+                    else if (samePid.Count > 1)
+                    {
+                        long bestArea = -1;
+                        for (int j = 0; j < samePid.Count; j++)
+                        {
+                            WindowSummary ws = samePid[j];
+                            if (!string.IsNullOrEmpty(titleClean) &&
+                                string.Equals(ws.Title, titleClean, StringComparison.OrdinalIgnoreCase))
+                            {
+                                chosen = ws;
+                                break;
+                            }
+                        }
+                        if (chosen == null && !string.IsNullOrEmpty(titleClean))
+                        {
+                            for (int k = 0; k < samePid.Count; k++)
+                            {
+                                WindowSummary ws = samePid[k];
+                                if ((ws.Title ?? "").IndexOf(titleClean, StringComparison.OrdinalIgnoreCase) >= 0)
+                                {
+                                    chosen = ws;
+                                    break;
+                                }
+                            }
+                        }
+                        if (chosen == null)
+                        {
+                            for (int m = 0; m < samePid.Count; m++)
+                            {
+                                WindowSummary ws = samePid[m];
+                                long area = (long)ws.WidthPx * (long)ws.HeightPx;
+                                if (area > bestArea)
+                                {
+                                    bestArea = area;
+                                    chosen = ws;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (chosen == null && !string.IsNullOrEmpty(titleClean))
+                {
+                    for (int i = 0; i < wins.Count; i++)
+                    {
+                        if (string.Equals(wins[i].Title, titleClean, StringComparison.OrdinalIgnoreCase))
+                        {
+                            chosen = wins[i];
+                            break;
+                        }
+                    }
+                }
+
+                if (chosen == null || chosen.Hwnd == IntPtr.Zero || !IsWindow(chosen.Hwnd)) return null;
+
+                RECT rect = GetBestWindowRect(chosen.Hwnd);
+                int w = rect.Right - rect.Left;
+                int h = rect.Bottom - rect.Top;
+                if (w <= 0 || h <= 0) return null;
+
+                using (Bitmap bmp = CaptureBitmapPreferPrintWindow(chosen.Hwnd, rect, w, h, chosen.IsLayered))
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    bmp.Save(ms, ImageFormat.Png);
+                    return ms.ToArray();
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static Bitmap CaptureBitmapPreferPrintWindow(IntPtr hwnd, RECT rect, int w, int h, bool isLayered)
+        {
+            if (isLayered)
+            {
+                return CaptureBitmap(hwnd, rect, w, h, true);
+            }
+            Bitmap bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            bool okPrint = false;
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                try
+                {
+                    IntPtr hdc = g.GetHdc();
+                    try
+                    {
+                        okPrint = PrintWindow(hwnd, hdc, PW_RENDERFULLCONTENT);
+                    }
+                    finally
+                    {
+                        g.ReleaseHdc(hdc);
+                    }
+                }
+                catch
+                {
+                    okPrint = false;
+                }
+            }
+            if (!okPrint || IsBitmapAlmostEmpty(bmp))
+            {
+                bmp.Dispose();
+                return CaptureBitmap(hwnd, rect, w, h, false);
+            }
+            return bmp;
         }
 
         public static byte[] BuildFromBitmapToJson(Bitmap bmp, string sourceTitle, out string summaryMsg)

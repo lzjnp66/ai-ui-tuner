@@ -33,49 +33,93 @@ namespace AiUiTuner
         public Bitmap SelectedBitmap { get; private set; }
         public string SelectedImageTitle { get; private set; }
 
-        public WindowPickerDialog(Window owner)
+        public WindowPickerDialog(Window owner) : this(owner, false)
+        {
+        }
+
+        public WindowPickerDialog(Window owner, bool autoCrosshair)
         {
             Owner = owner;
             _excludeHwnd = NativeWindowCapture.GetHwnd(owner);
             ResultMode = PickerResultMode.None;
             _allWindows = new List<WindowSummary>();
 
-            Title = "抓取原生桌面窗口 / 导入 UI 截图（支持 WPF 灵动岛、PyQt、Flutter 等）";
-            Width = 760;
-            Height = 520;
-            MinWidth = 620;
-            MinHeight = 400;
+            Title = "选择要改的桌面软件或截图";
+            Width = 740;
+            Height = 530;
+            MinWidth = 600;
+            MinHeight = 420;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Background = new SolidColorBrush(MediaColor.FromRgb(15, 23, 42));
             Foreground = new SolidColorBrush(MediaColor.FromRgb(226, 232, 240));
 
-            Grid root = new Grid { Margin = new Thickness(14) };
+            Grid root = new Grid { Margin = new Thickness(16) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            // Top action bar
-            WrapPanel actions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            // Top recommended banner + secondary actions
+            StackPanel topArea = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+            Border heroBanner = new Border
+            {
+                Background = new SolidColorBrush(MediaColor.FromRgb(16, 36, 54)),
+                BorderBrush = new SolidColorBrush(MediaColor.FromRgb(34, 211, 238)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            Grid bannerGrid = new Grid();
+            bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            bannerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            Button btnCrosshair = MakeButton("🎯 点击屏幕拾取窗口", true);
+            StackPanel bannerText = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            bannerText.Children.Add(new TextBlock
+            {
+                Text = "🎯 点一下屏幕上的软件（最简单，推荐）",
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(MediaColor.FromRgb(248, 250, 252))
+            });
+            bannerText.Children.Add(new TextBlock
+            {
+                Text = "点右侧按钮后本窗口会自动躲开，在屏幕上点一下目标软件即可抓进来。",
+                FontSize = 12,
+                Foreground = new SolidColorBrush(MediaColor.FromRgb(186, 230, 253)),
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            Grid.SetColumn(bannerText, 0);
+            bannerGrid.Children.Add(bannerText);
+
+            Button btnCrosshair = MakeButton("开始点选", true);
+            btnCrosshair.Height = 34;
+            btnCrosshair.Margin = new Thickness(0);
             btnCrosshair.Click += delegate { PickByCrosshair(); };
-            actions.Children.Add(btnCrosshair);
+            Grid.SetColumn(btnCrosshair, 1);
+            bannerGrid.Children.Add(btnCrosshair);
+
+            heroBanner.Child = bannerGrid;
+            topArea.Children.Add(heroBanner);
+
+            WrapPanel actions = new WrapPanel();
 
             Button btnClipboard = MakeButton("📋 粘贴剪贴板截图", false);
             btnClipboard.Click += delegate { ImportFromClipboard(); };
             actions.Children.Add(btnClipboard);
 
-            Button btnFile = MakeButton("🖼️ 导入本地截图", false);
+            Button btnFile = MakeButton("🖼️ 打开本地图片", false);
             btnFile.Click += delegate { ImportFromImageFile(); };
             actions.Children.Add(btnFile);
 
-            Button btnRefresh = MakeButton("🔄 刷新列表", false);
+            Button btnRefresh = MakeButton("🔄 刷新软件列表", false);
             btnRefresh.Click += delegate { RefreshList(); };
             actions.Children.Add(btnRefresh);
 
-            Grid.SetRow(actions, 0);
-            root.Children.Add(actions);
+            topArea.Children.Add(actions);
+
+            Grid.SetRow(topArea, 0);
+            root.Children.Add(topArea);
 
             // Search filter
             Grid filterRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
@@ -128,7 +172,7 @@ namespace AiUiTuner
 
             _hintText = new TextBlock
             {
-                Text = "提示：已自动包含无任务栏的置顶透明悬浮窗（如 Loom 灵动岛）。双击列表项即可抓取。",
+                Text = "提示：支持微信、浏览器、灵动岛悬浮窗等任意桌面软件。双击列表项或点「开始改图」即可。",
                 Foreground = new SolidColorBrush(MediaColor.FromRgb(148, 163, 184)),
                 FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center
@@ -137,7 +181,7 @@ namespace AiUiTuner
             footer.Children.Add(_hintText);
 
             StackPanel btns = new StackPanel { Orientation = Orientation.Horizontal };
-            Button okBtn = MakeButton("抓取并调参", true);
+            Button okBtn = MakeButton("开始改图", true);
             okBtn.Click += delegate { ConfirmSelectedWindow(); };
             Button cancelBtn = MakeButton("取消", false);
             cancelBtn.Margin = new Thickness(6, 0, 0, 0);
@@ -151,14 +195,21 @@ namespace AiUiTuner
             root.Children.Add(footer);
 
             Content = root;
-            Loaded += delegate { RefreshList(); };
+            Loaded += delegate
+            {
+                RefreshList();
+                if (autoCrosshair)
+                {
+                    PickByCrosshair();
+                }
+            };
         }
 
         private void RefreshList()
         {
             _allWindows = NativeWindowCapture.EnumCapturableWindows(_excludeHwnd);
             ApplyFilter();
-            _hintText.Text = string.Format("共发现 {0} 个可抓取窗口（含置顶透明悬浮窗）· 可输入 Loom / Island 秒筛", _allWindows.Count);
+            _hintText.Text = string.Format("找到 {0} 个打开中的桌面软件（含悬浮窗）· 可输入名称快速筛选", _allWindows.Count);
         }
 
         private void ApplyFilter()
@@ -175,9 +226,10 @@ namespace AiUiTuner
                 }
                 ListBoxItem item = new ListBoxItem
                 {
-                    Content = ws.DisplayLine,
+                    Content = ws.SimpleDisplayLine,
+                    ToolTip = ws.DisplayLine,
                     Tag = ws,
-                    Padding = new Thickness(8, 6, 8, 6)
+                    Padding = new Thickness(10, 7, 10, 7)
                 };
                 _listBox.Items.Add(item);
             }
@@ -233,9 +285,9 @@ namespace AiUiTuner
             };
             tip.Child = new TextBlock
             {
-                Text = "单击要抓取的桌面窗口（如灵动岛 / PyQt 工具）· 按 Esc 取消",
+                Text = "点一下你想改的软件窗口 · 按 Esc 取消",
                 Foreground = new SolidColorBrush(MediaColor.FromRgb(248, 250, 252)),
-                FontSize = 13,
+                FontSize = 13.5,
                 FontWeight = FontWeights.SemiBold
             };
             overlay.Content = tip;

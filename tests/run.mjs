@@ -482,7 +482,7 @@ test("4. Demo, README, and global Antigravity Skill files are present and aligne
   const repoSkill = fs.readFileSync(path.join(root, "skill", "SKILL.md"), "utf8");
   const globalSkill = fs.readFileSync("C:/Users/11520/.gemini/config/skills/ai-ui-tuner/SKILL.md", "utf8");
   assert.equal(repoSkill, globalSkill, "Repo skill and global skill copy must match");
-  assert.match(repoSkill, /v1\.3\.0/);
+  assert.match(repoSkill, /v1\.4\.0/);
   assert.match(repoSkill, /WinForms/);
   assert.match(repoSkill, /WinUI 3/);
   assert.match(repoSkill, /挂载向导/);
@@ -517,7 +517,7 @@ test("5. v1.1.0 Shadow DOM / iframe selector piercing, Tailwind suggestions, fre
 
   vm.runInContext(src, ctx);
   const api = windowObj.__AI_UI_TUNER__;
-  assert.equal(api.version, "1.3.0");
+  assert.equal(api.version, "1.4.0");
   api.open();
 
   // Tailwind suggestion
@@ -706,4 +706,60 @@ test("9. v1.3.0 Web setCompareOriginal losslessly toggles style/text/delete/cssV
   assert.equal(htmlEl.style.getPropertyValue("--accent-primary"), "#00ff88");
   assert.deepEqual(container.children.map((c) => c.id), [origOrder[1], origOrder[0]]);
   assert.equal(htmlEl.getAttribute("data-theme"), "dark");
+});
+
+test("10. v1.4.0 foolproof UX: home.html, natural-language notes + undo, simple/pro toggle, smart native mode, live snapshot backdrop", () => {
+  const src = fs.readFileSync(path.join(root, "core", "ai-ui-tuner.js"), "utf8");
+  const { windowObj, card1 } = createFakeDom();
+  const ctx = vm.createContext({
+    window: windowObj,
+    document: windowObj.document,
+    globalThis: windowObj,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Math,
+    setTimeout,
+    clearTimeout
+  });
+  vm.runInContext(src, ctx);
+  const api = windowObj.__AI_UI_TUNER__;
+  api.open();
+
+  assert.equal(api.isSimpleMode(), true);
+  assert.match(api.getHumanElementName(card1), /卡片/);
+  api.setSimpleMode(false);
+  assert.equal(api.isSimpleMode(), false);
+  api.setSimpleMode(true);
+
+  api.setElementNote(card1, "做大一点，颜色柔和点", true);
+  assert.equal(api.getChangeCount(), 1);
+  const patch = api.exportPatch();
+  assert.match(patch, /给 AI 的指令/);
+  assert.match(patch, /## 6\. 自然语言修改意见与批注/);
+  assert.match(patch, /做大一点，颜色柔和点/);
+  api.undo();
+  assert.equal(api.getChangeCount(), 0);
+
+  const homePath = path.join(root, "desktop", "assets", "home.html");
+  assert.equal(fs.existsSync(homePath), true, "desktop/assets/home.html must exist");
+  const homeHtml = fs.readFileSync(homePath, "utf8");
+  const hm = homeHtml.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(hm && hm[1], "home.html must contain inline script");
+  assert.doesNotThrow(() => new Function(hm[1]));
+  assert.match(homeHtml, /__AI_UI_TUNER_HOME_MODE__/);
+  assert.match(homeHtml, /直接点屏幕上的软件/);
+
+  const nativeHtml = fs.readFileSync(path.join(root, "desktop", "assets", "native-tuner.html"), "utf8");
+  assert.match(nativeHtml, /mode:\s*"smart"/);
+  assert.match(nativeHtml, /data-demand=/);
+  assert.match(nativeHtml, /给 AI 的指令/);
+
+  const liveHtml = fs.readFileSync(path.join(root, "desktop", "assets", "live-tuner.html"), "utf8");
+  assert.match(liveHtml, /\.\/snapshot\.png/);
+  assert.match(liveHtml, /chkOnlyNamed/);
+  assert.match(liveHtml, /给 AI 的指令/);
 });
